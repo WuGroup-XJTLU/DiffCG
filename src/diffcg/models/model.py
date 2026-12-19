@@ -1,0 +1,106 @@
+"""A CG model: a sum of named terms (design section 7).
+
+``params[term][name]`` holds each term's parameters (knot values of a table, the values of a prior), so
+parameters can be frozen per term. :func:`save_model` writes ``model.json`` (the terms and their grids, cutoffs and
+forms) and ``params.npz``; together they rebuild the model without the training configuration.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+from m3md.potential import sum_potentials
+
+from ..io.trees import load_tree, save_tree
+from ..topology import Topology
+from .priors import AnglePrior, BondPrior, PairPrior
+from .tables import AngleTable, BondTable, DihedralTable, PairTable
+
+__all__ = ["Model", "load_model", "save_model", "term_from_spec"]
+
+SPEC_VERSION = 1
+TERM_CLASSES = {
+    cls.__name__: cls for cls in (PairTable, BondTable, AngleTable, DihedralTable, PairPrior, BondPrior, AnglePrior)
+}
+
+
+def term_from_spec(spec: Mapping):
+    """Rebuild a term from its :meth:`spec` dict."""
+    spec = dict(spec)
+    cls = TERM_CLASSES.get(spec.pop("class", None))
+    if cls is None:
+        raise ValueError(f"unknown term class in spec {spec}; known: {sorted(TERM_CLASSES)}")
+    return cls(**spec)
+
+
+class Model:
+    """Sum of named terms; each term contributes ``params[name]``.
+
+    Args:
+        terms: name -> term (``PairTable``, ``BondTable``, ``AngleTable``, ``DihedralTable``, ``PairPrior``,
+            ``BondPrior``, ``AnglePrior``). Names must not contain ``/``.
+    """
+
+    def __init__(self, terms: Mapping[str, object]):
+        if not terms:
+            raise ValueError("a model needs at least one term")
+        for name in terms:
+            if not name or "/" in name:
+                raise ValueError(f"term names must be non-empty without '/', got {name!r}")
+        self.terms = dict(terms)
+
+    @property
+    def cutoff(self) -> float | None:
+        """Largest pair cutoff (nm): the neighbour-list range the model needs; None without pair terms."""
+        cuts = [t.r_cut for t in self.terms.values() if t.kind == "pair"]
+        return max(cuts) if cuts else None
+
+    def init_params(self) -> dict:
+        return {name: term.init_params() for name, term in self.terms.items()}
+
+    def trainable_mask(self, params: Mapping) -> dict:
+        """Pytree of bools like ``params``: True for the leaves of trainable terms (for ``optax.masked``)."""
+        return {name: jax.tree_util.tree_map(lambda _, t=self.terms[name].trainable: t, sub)
+                for name, sub in params.items()}
+
+    def potential(self, topology: Topology):
+        """m3md potential of the whole model for this topology (params = the model's params dict)."""
+        return sum_potentials(**{name: term.potential(topology) for name, term in self.terms.items()})
+
+    def spec(self) -> dict:
+        return {"diffcg_model": SPEC_VERSION, "terms": {name: term.spec() for name, term in self.terms.items()}}
+
+    @classmethod
+    def from_spec(cls, spec: Mapping) -> Model:
+        version = spec.get("diffcg_model")
+        if version != SPEC_VERSION:
+            raise ValueError(f"unsupported model spec version {version!r} (this DiffCG reads {SPEC_VERSION})")
+        return cls({name: term_from_spec(t) for name, t in spec["terms"].items()})
+
+    def __repr__(self) -> str:
+        inner = ", ".join(f"{name}={term!r}" for name, term in self.terms.items())
+        return f"Model({inner})"
+
+
+def save_model(directory: str | Path, model: Model, params: Mapping) -> Path:
+    """Write ``model.json`` and ``params.npz`` into ``directory`` (created if needed)."""
+    d = Path(directory)
+    d.mkdir(parents=True, exist_ok=True)
+    missing = set(model.terms) - set(params)
+    if missing:
+        raise ValueError(f"params lack terms {sorted(missing)}")
+    (d / "model.json").write_text(json.dumps(model.spec(), indent=2) + "\n")
+    save_tree(d / "params.npz", {name: params[name] for name in model.terms})
+    return d
+
+
+def load_model(directory: str | Path) -> tuple[Model, dict]:
+    """Read a model written by :func:`save_model`; parameters come back as JAX arrays."""
+    d = Path(directory)
+    model = Model.from_spec(json.loads((d / "model.json").read_text()))
+    params = jax.tree_util.tree_map(jnp.asarray, load_tree(d / "params.npz"))
+    return model, params

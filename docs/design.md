@@ -139,7 +139,9 @@ Pair terms are multiplied by a smooth switch between `r_on` and `r_cut`. Below `
 prior controls the core. Steffen monotone interpolation (`interp="steffen"`) is available for compatibility with
 v0.1 and the JCTC 2024 models; it is not linear, so FM falls back to SGD with it.
 
-**Priors**: LJ, WCA, soft repulsion, r^-n repulsion, harmonic bond/angle, FENE.
+**Priors**: LJ, WCA, soft repulsion (LAMMPS `soft`), r^-n repulsion, harmonic and FENE bonds, harmonic and
+cosine-harmonic angles. Each term has a `trainable` flag (tables True, priors False); `Model.trainable_mask`
+gives the optax mask.
 
 **NN**: DPA4C from DiffCG-water, with a type embedding added for mixtures. It runs in m3md only and cannot be
 exported to fastMD.

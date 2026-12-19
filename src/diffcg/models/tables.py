@@ -21,6 +21,12 @@ from .splines import CubicSpline
 __all__ = ["AngleTable", "BondTable", "DihedralTable", "PairTable", "smooth_switch"]
 
 
+def check_type_names(term, topology: Topology | None) -> None:
+    """Pair terms index types by m3md species, so their type names must be the topology's, in order."""
+    if topology is not None and tuple(term.type_names) != tuple(topology.type_names):
+        raise ValueError(f"{type(term).__name__} has types {term.type_names}, the topology {topology.type_names}")
+
+
 def smooth_switch(r, r_on: float, r_cut: float):
     """C1 switching factor: 1 below ``r_on``, 0 above ``r_cut``, and
     ``(rc² - r²)² (rc² + 2r² - 3ron²) / (rc² - ron²)³`` in between (HOOMD/XPLOR form, as in DiffCG v0.1)."""
@@ -34,6 +40,7 @@ class _Table:
 
     spline: CubicSpline
     names: tuple[str, ...]
+    trainable: bool = True
 
     @property
     def knots(self) -> np.ndarray:
@@ -63,7 +70,10 @@ class PairTable(_Table):
             ``r_cut`` by itself).
         pairs: names of the tabulated type pairs (``"A-B"``); default all pairs.
         bc: spline boundary condition.
+        trainable: whether training updates this term.
     """
+
+    kind = "pair"
 
     def __init__(
         self,
@@ -75,8 +85,11 @@ class PairTable(_Table):
         r_on: float | None = None,
         pairs: Sequence[str] | None = None,
         bc: str = "not-a-knot",
+        trainable: bool = True,
     ):
-        self.type_names = tuple(type_names)
+        self.type_names = tuple(str(t) for t in type_names)
+        self.trainable = bool(trainable)
+        self.n_knots, self.bc = int(n_knots), bc
         if not 0.0 <= r_min < r_cut:
             raise ValueError("need 0 <= r_min < r_cut")
         self.r_min, self.r_cut = float(r_min), float(r_cut)
@@ -114,8 +127,17 @@ class PairTable(_Table):
         e = self.spline.rows(Y, jnp.maximum(row, 0), r) * smooth_switch(r, self.r_on, self.r_cut)
         return jnp.where((row >= 0) & (r < self.r_cut), e, 0.0)
 
-    def potential(self):
-        """m3md potential of this term (params = the dict of knot values)."""
+    def spec(self) -> dict:
+        return {"class": "PairTable", "type_names": list(self.type_names), "r_min": self.r_min,
+                "r_cut": self.r_cut, "r_on": self.r_on, "n_knots": self.n_knots, "pairs": list(self.pair_names),
+                "bc": self.bc, "trainable": self.trainable}
+
+    def potential(self, topology: Topology | None = None):
+        """m3md potential of this term (params = the dict of knot values).
+
+        With a topology, its bead type names must be ``type_names`` (m3md species index both).
+        """
+        check_type_names(self, topology)
         table = jnp.asarray(self._table)
 
         def resolve(params, si, sj):
@@ -140,7 +162,8 @@ class _BondedTable(_Table):
     kind: str  # "bond", "angle" or "dihedral": selects the topology lists
     _factory = None
 
-    def __init__(self, type_names: Sequence[str], spline: CubicSpline):
+    def __init__(self, type_names: Sequence[str], spline: CubicSpline, trainable: bool = True):
+        self.trainable = bool(trainable)
         self.names = tuple(str(t) for t in type_names)
         if not self.names or len(set(self.names)) != len(self.names):
             raise ValueError(f"need distinct {self.kind} type names, got {self.names}")
@@ -198,10 +221,15 @@ class BondTable(_BondedTable):
     _factory = staticmethod(bond_potential)
 
     def __init__(self, type_names: Sequence[str], *, r_min: float, r_max: float, n_knots: int,
-                 bc: str = "not-a-knot"):
+                 bc: str = "not-a-knot", trainable: bool = True):
         if not 0.0 <= r_min < r_max:
             raise ValueError("need 0 <= r_min < r_max")
-        super().__init__(type_names, CubicSpline(np.linspace(r_min, r_max, n_knots), bc=bc))
+        super().__init__(type_names, CubicSpline(np.linspace(r_min, r_max, n_knots), bc=bc), trainable)
+
+    def spec(self) -> dict:
+        k = self.knots
+        return {"class": "BondTable", "type_names": list(self.names), "r_min": float(k[0]), "r_max": float(k[-1]),
+                "n_knots": self.spline.n_knots, "bc": self.spline.bc, "trainable": self.trainable}
 
     def _coordinate(self, r2):  # m3md bond kernels receive squared lengths
         return jnp.sqrt(r2)
@@ -219,10 +247,16 @@ class AngleTable(_BondedTable):
     _factory = staticmethod(angle_potential)
 
     def __init__(self, type_names: Sequence[str], *, n_knots: int, theta_min: float = 0.0,
-                 theta_max: float = np.pi, bc: str = "not-a-knot"):
+                 theta_max: float = np.pi, bc: str = "not-a-knot", trainable: bool = True):
         if not 0.0 <= theta_min < theta_max <= np.pi:
             raise ValueError("need 0 <= theta_min < theta_max <= pi")
-        super().__init__(type_names, CubicSpline(np.linspace(theta_min, theta_max, n_knots), bc=bc))
+        super().__init__(type_names, CubicSpline(np.linspace(theta_min, theta_max, n_knots), bc=bc), trainable)
+
+    def spec(self) -> dict:
+        k = self.knots
+        return {"class": "AngleTable", "type_names": list(self.names), "n_knots": self.spline.n_knots,
+                "theta_min": float(k[0]), "theta_max": float(k[-1]), "bc": self.spline.bc,
+                "trainable": self.trainable}
 
     def __repr__(self) -> str:
         k = self.knots
@@ -236,9 +270,13 @@ class DihedralTable(_BondedTable):
     kind = "dihedral"
     _factory = staticmethod(dihedral_potential)
 
-    def __init__(self, type_names: Sequence[str], *, n_knots: int):
+    def __init__(self, type_names: Sequence[str], *, n_knots: int, trainable: bool = True):
         knots = -np.pi + 2.0 * np.pi * np.arange(n_knots) / n_knots
-        super().__init__(type_names, CubicSpline(knots, bc="periodic", period=2.0 * np.pi))
+        super().__init__(type_names, CubicSpline(knots, bc="periodic", period=2.0 * np.pi), trainable)
+
+    def spec(self) -> dict:
+        return {"class": "DihedralTable", "type_names": list(self.names), "n_knots": self.spline.n_knots,
+                "trainable": self.trainable}
 
     def __repr__(self) -> str:
         return f"DihedralTable(types={self.names}, K={self.spline.n_knots}, periodic)"
