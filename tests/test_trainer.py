@@ -136,3 +136,46 @@ def test_difftre_recovers_lj_mixture_from_rdfs_and_pressure():
     assert last < 0.15 * first
     for pair, s in TRUE["sigma"].items():
         assert abs(float(params["lj"][pair]["sigma"]) / s - 1) < 0.025, pair
+
+
+def test_multistate_ensembles_are_independent():
+    cold, hot = mixture(T=120.0, n_frames=8, n_equilibrate=50), mixture(T=220.0, n_frames=12, n_equilibrate=50)
+    cold = StatePoint("cold", cold.topology, cold.temperature, cold.start, cold.sampling)
+    hot = StatePoint("hot", hot.topology, hot.temperature, hot.start, hot.sampling, resample="reset")
+    model = lj_model(cold.topology, sigma=0.36, epsilon=1.0)
+    rdf = RDF(cold.topology, r_cut=0.9, nbins=30)
+    objs = [ObservableMatch("rdf_cold", "cold", rdf, np.ones((3, 30))),
+            PressureMatch("p_hot", "hot", 0.0, scale_bar=100.0)]
+    tr = Trainer(model, [cold, hot], objs, M3MDSampler(model), optax.adam(0.01), ess_fraction=0.0)
+    tr.run(model.init_params(), 2)
+    assert tr.ensembles["cold"].n_frames == 8 and tr.ensembles["hot"].n_frames == 12
+    assert set(tr.history[-1]["ess"]) == {"cold", "hot"}
+    k_cold = tr.ensembles["cold"].kinetic.mean() / (1.5 * cold.topology.n_particles * cold.kT)
+    k_hot = tr.ensembles["hot"].kinetic.mean() / (1.5 * hot.topology.n_particles * hot.kT)
+    assert 0.7 < k_cold < 1.3 and 0.7 < k_hot < 1.3  # each state runs at its own temperature
+    # resampling one state leaves the other ensemble untouched
+    before = tr.ensembles["cold"]
+    tr.resample(model.init_params(), ["hot"])
+    assert tr.ensembles["cold"] is before
+    with pytest.raises(ValueError, match="unknown state points"):
+        Trainer(model, [cold], objs, M3MDSampler(model), optax.adam(0.01))
+
+
+@pytest.mark.slow
+def test_multistate_difftre_recovers_lj_mixture():
+    states, objs = [], []
+    for T in (130.0, 190.0):
+        sp = mixture(T=T, n_frames=60)
+        sp = StatePoint(f"T{T:g}", sp.topology, T, sp.start, sp.sampling)
+        rdf, g_ref, p_ref = reference(sp)
+        states.append(sp)
+        objs += [ObservableMatch(f"rdf_{sp.name}", sp.name, rdf, g_ref, scale=0.1),
+                 PressureMatch(f"p_{sp.name}", sp.name, p_ref, scale_bar=200.0)]
+    start = {"sigma": {k: v * 1.06 for k, v in TRUE["sigma"].items()}, "epsilon": 1.0}
+    model = lj_model(states[0].topology, **start)
+    tr = Trainer(model, states, objs, M3MDSampler(model), optax.adam(0.004), ess_fraction=0.6, seed=3)
+    params, _ = tr.run(model.init_params(), 40)
+    # over seeds 1, 2, 4, 6: sigma within 1.3 %, final/initial loss 0.10-0.26 (two noisy states)
+    assert np.mean([h["loss"] for h in tr.history[-5:]]) < 0.35 * tr.history[0]["loss"]
+    for pair, s in TRUE["sigma"].items():
+        assert abs(float(params["lj"][pair]["sigma"]) / s - 1) < 0.025, pair
