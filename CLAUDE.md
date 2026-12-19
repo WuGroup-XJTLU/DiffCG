@@ -31,4 +31,4 @@ decision changes.
 
 - DiffCG v0.1: `git show v0.1.0:<path>` (also the `main` branch).
 - DiffCG-water (multistate DiffTRe, DiffTTC, DPA4C): https://github.com/Chenghao-Wu/DiffCG-water
-- m3md: https://github.com/Chenghao-Wu/m3md (DiffCG needs >= 0.1.3), fastMD: https://github.com/Chenghao-Wu/fastMD
+- m3md: https://github.com/Chenghao-Wu/m3md (DiffCG needs >= 0.1.4), fastMD: https://github.com/Chenghao-Wu/fastMD

@@ -31,7 +31,7 @@ electrostatics in CG models, ascg-agent's IBI pipeline (it stays independent on 
 | Date | Decision | Notes |
 |---|---|---|
 | 2026-12-20 | v2 is a rewrite in `WuGroup-XJTLU/DiffCG`; no v0.1 API compatibility | v0.1 is tagged `v0.1.0` at `f17ab82` |
-| 2026-12-20 | m3md is a separate package; DiffCG depends on it (≥ 0.1.3) | `Chenghao-Wu/m3md` (Apache-2.0). The user will make it public; until then DiffCG's CI cannot install it |
+| 2026-12-20 | m3md is a separate package; DiffCG depends on it (≥ 0.1.4) | `Chenghao-Wu/m3md` (Apache-2.0). The user will make it public; until then DiffCG's CI cannot install it |
 | 2026-12-20 | FM, REM, IBI are required for v2.0 | IMC deferred |
 | 2026-12-20 | ascg-agent stays independent | No shared code required; reference formats should stay convertible |
 | 2026-12-20 | fastMD is the production engine for CG runs | It has no NN potentials, so NN models run in m3md only |
@@ -345,6 +345,10 @@ and 3.12.
    index of several pairs (branch points, 1-3/1-4 lists). Per-type-pair table resolution stays in DiffCG.
 4. NPT barostat (port of DiffCG-water `npt_m3md.py`), isotropic first.
 5. Make the repository public before DiffCG's public release.
+6. GPU speed: done 2026-12-20 in `v0.1.4`. `segment_sum` into few buckets (per-system energies, virials, kinetic
+   energies) was a scatter-add, which XLA:GPU serialises on one address: 537 ms for 96k edge energies into one
+   system on an RTX 3090 (JAX 0.10.2), so a 500-bead polystyrene step took 170–380 ms. Up to 32 segments it is
+   now a masked reduction. Still open: the force scatter `at[i].add` with sorted senders costs ~2 ms there.
 
 ## 18. Roadmap and gates
 
