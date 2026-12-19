@@ -46,6 +46,19 @@ def test_smooth_switch_values_and_continuity():
     assert abs(float(grad(r_on + 1e-9))) < 1e-6 and abs(float(grad(r_cut - 1e-9))) < 1e-6
 
 
+def test_switch_and_terms_have_finite_gradients_without_switching_region():
+    # r_on = r_cut (the default) once gave NaN gradients everywhere through the unused polynomial branch
+    r = jnp.array([0.3, 0.7, 0.99, 1.0, 1.3])
+    for r_on in (1.0, 0.8):
+        g = jax.vmap(jax.grad(lambda x, r_on=r_on: smooth_switch(x, r_on, 1.0)))(r)
+        assert np.all(np.isfinite(g))
+    table = PairTable(("A",), r_min=0.2, r_cut=1.0, n_knots=8)
+    y = {"A-A": jnp.linspace(2.0, 0.0, 8)}
+    g = jax.vmap(jax.grad(lambda x: table.pair_energy(y, x, 0, 0)))(r)
+    assert np.all(np.isfinite(g))
+    np.testing.assert_allclose(g[-2:], 0.0)
+
+
 def test_spline_rows_equal_single_rows():
     s = CubicSpline(np.linspace(0.3, 1.2, 10))
     Y = np.random.default_rng(3).normal(size=(3, 10))

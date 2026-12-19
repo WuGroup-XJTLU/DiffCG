@@ -30,7 +30,10 @@ def check_type_names(term, topology: Topology | None) -> None:
 def smooth_switch(r, r_on: float, r_cut: float):
     """C1 switching factor: 1 below ``r_on``, 0 above ``r_cut``, and
     ``(rc² - r²)² (rc² + 2r² - 3ron²) / (rc² - ron²)³`` in between (HOOMD/XPLOR form, as in DiffCG v0.1)."""
-    rc2, ro2, r2 = r_cut * r_cut, r_on * r_on, r * r
+    if r_on >= r_cut:  # no switching region: a plain cut (the formula below would divide by zero)
+        return jnp.where(r < r_cut, 1.0, 0.0)
+    rc2, ro2 = r_cut * r_cut, r_on * r_on
+    r2 = jnp.clip(r, r_on, r_cut) ** 2  # evaluate the polynomial only inside [r_on, r_cut]: finite gradients
     inner = (rc2 - r2) ** 2 * (rc2 + 2.0 * r2 - 3.0 * ro2) / (rc2 - ro2) ** 3
     return jnp.where(r < r_on, 1.0, jnp.where(r < r_cut, inner, 0.0))
 
