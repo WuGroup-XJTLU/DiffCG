@@ -185,7 +185,7 @@ def sampling_settings(args):
 # ----------------------------------------------------------------------------- commands
 def train(args):
     from diffcg.models.model import save_model
-    from diffcg.objectives.weighting import CoVWeights
+    from diffcg.objectives.weighting import CoVWeights, FixedWeights
     from diffcg.sampling.m3md_backend import M3MDSampler
     from diffcg.train.trainer import Trainer
     from diffcg.units import kT
@@ -201,7 +201,7 @@ def train(args):
     trainer = Trainer(model, sps, build_objectives(sps, refs, pressure=not args.no_pressure),
                       M3MDSampler(model), optimizer(args.lr, args.decay_steps, args.decay_rate),
                       ess_fraction=args.ess, run_dir=run, checkpoint_every=args.checkpoint_every, seed=args.seed,
-                      weighting=CoVWeights())
+                      weighting=CoVWeights() if args.weighting == "cov" else FixedWeights())
     opt_state = None
     if args.resume:
         ckpts = sorted((run / "checkpoints").glob("step_*"))
@@ -288,6 +288,8 @@ def main(argv=None):
     p.add_argument("--decay-rate", type=float, default=0.005)
     p.add_argument("--init-temperature", type=int, default=600)
     p.add_argument("--no-pressure", action="store_true")
+    p.add_argument("--weighting", choices=["cov", "fixed"], default="cov",
+                   help="train: CoV weighting as in v0.1, or every term weight 1")
     p.add_argument("--checkpoint-every", type=int, default=10)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--max-minutes", type=float, default=None, help="train: stop at a checkpoint before this budget")
