@@ -1,0 +1,34 @@
+# DiffCG 2.0
+
+Rewrite of DiffCG on branch `v2`. Read `docs/design.md` first: it holds the scope, the decisions (section 2), the
+module layout, the roadmap with its phase gates, and the work needed in m3md. Update its decision table when a
+decision changes.
+
+## Commands
+
+```bash
+.venv/bin/python -m pytest                      # CPU tiers (x64 by default; DIFFCG_TEST_X64=0 for float32)
+.venv/bin/python -m pytest -m "gpu or fastmd"   # needs a CUDA GPU / the fastmd module
+.venv/bin/python -m ruff check src tests
+(cd external/m3md && ../../.venv/bin/python -m pytest -q)   # m3md's own suite
+```
+
+`external/` holds development clones of dependencies (m3md now, fastMD later) and is not tracked.
+
+## Conventions
+
+- Units inside the code: nm, ps, amu, kJ/mol, K. Convert other units (LAMMPS `real`: Å, kcal/mol, fs) only in
+  `io/`. Pressures in bar at the API, kJ mol⁻¹ nm⁻³ inside (`diffcg.units`).
+- Parameters are passed explicitly to energy functions, never closed over, so `jax.grad` works for every model.
+- No dependency on JAX-MD or chemtrain. m3md is the only MD engine dependency; fastMD and MDAnalysis are optional.
+- Code ported from DiffCG v0.1, DiffCG-water or GradCG keeps a one-line note naming its source file, so results
+  can be traced back.
+- Every numerical feature gets a CPU test: finite-difference gradients, analytic cases or known-answer recovery.
+  GPU-only and published-result checks use the `gpu`, `fastmd` and `regression` markers.
+- Regression comparisons are statistical (float32 GPU sums are not bitwise reproducible).
+
+## Reference code
+
+- DiffCG v0.1: `git show v0.1.0:<path>` (also the `main` branch).
+- DiffCG-water (multistate DiffTRe, DiffTTC, DPA4C): https://github.com/Chenghao-Wu/DiffCG-water
+- m3md: https://github.com/Chenghao-Wu/m3md (DiffCG needs >= 0.1.1), fastMD: https://github.com/Chenghao-Wu/fastMD

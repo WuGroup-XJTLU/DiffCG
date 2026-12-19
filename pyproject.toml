@@ -1,67 +1,57 @@
 [build-system]
-requires = ["scikit-build-core>=0.9"]
-build-backend = "scikit_build_core.build"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
 [project]
 name = "diffcg"
-description = "A JAX-based modular package for differentiable coarse-graining"
+version = "2.0.0.dev0"
+description = "Differentiable and systematic coarse-graining of molecular systems with JAX"
 readme = "README.md"
-requires-python = ">=3.8"
-version = "0.1.0"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
 authors = [{ name = "Zhenghao Wu", email = "zhenghao.wu@xjtlu.edu.cn" }]
-maintainers = [{ name = "WuResearchGroup", email = "zhenghao.wu@xjtlu.edu.cn" }]
-keywords = ["coarse-graining", "molecular dynamics", "polymers"]
+maintainers = [{ name = "WuGroup-XJTLU" }]
+keywords = ["coarse-graining", "molecular dynamics", "differentiable simulation", "polymers", "JAX"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
-  "Operating System :: OS Independent",
   "Topic :: Scientific/Engineering :: Chemistry",
   "Topic :: Scientific/Engineering :: Physics",
 ]
+# m3md is not on PyPI yet: install it from its repository first (see README).
 dependencies = [
-  "numpy>=1.23",
-  "scipy>=1.9",
-  "pandas>=1.5",
-  "ase>=3.22",
-  "chemfiles>=0.10",
-  "optax>=0.1.6",
-  "jax>=0.4",
-  "jax-md>=0.2.7",
+  "jax>=0.10",
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "optax>=0.2",
+  "pydantic>=2",
+  "pyyaml>=6",
+  "m3md>=0.1.1",
 ]
-
-[project.urls]
-Homepage = "https://github.com/your-org/diffCG"
-Issues = "https://github.com/your-org/diffCG/issues"
-Documentation = "https://your-org.github.io/diffCG/"
 
 [project.optional-dependencies]
-examples = ["matplotlib>=3.6", "dpdata>=0.2"]
-dev = [
-  "build",
-  "twine",
-  "pytest",
-  "pytest-cov",
-  "pre-commit",
-  "ruff>=0.4",
-  "black>=24.3",
-  "mypy>=1.7",
-]
-docs = ["mkdocs-material", "mkdocstrings[python]"]
+nn = ["flax>=0.10"]
+aa = ["MDAnalysis>=2.7"]
+plot = ["matplotlib>=3.8"]
+dev = ["pytest>=8", "ruff>=0.6"]
 
-[tool.scikit-build]
-cmake.args = ["-DCMAKE_BUILD_TYPE=Release"]
-wheel.packages = ["diffcg"]
-sdist.include = ["vendor/"]
+[project.urls]
+Repository = "https://github.com/WuGroup-XJTLU/DiffCG"
 
-[tool.ruff]
-line-length = 100
-target-version = "py39"
-
-[tool.black]
-line-length = 100
-target-version = ["py39"]
+[tool.hatch.build.targets.wheel]
+packages = ["src/diffcg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-ra"
+markers = [
+  "slow: takes more than a few seconds on CPU",
+  "gpu: needs a CUDA GPU",
+  "fastmd: needs the fastmd Python module",
+  "regression: reproduces a published result (cluster runs)",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
