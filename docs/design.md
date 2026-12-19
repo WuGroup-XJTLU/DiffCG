@@ -159,7 +159,9 @@ Per-frame observables are of two kinds:
 
 Histograms use Gaussian smoothing on fixed bins. The RDF discretisation reproduces chemtrain's, so the
 DiffCG-water targets can be reused unchanged. RDFs are resolved by type pair and by inter-/intra-molecular
-selection with bonded exclusions. Bonded distributions are normalised with their Jacobians (r², sin θ).
+selection with bonded exclusions; `norm="density"` divides by N_a N_b / V (chemtrain), `norm="pairs"` by the
+number of counted pairs (DiffCG v0.1 inter-molecular RDF). Bonded distributions are densities in r, θ, φ with
+unit integral, as the v0.1 targets; the Jacobians (r², sin θ) enter only Boltzmann inversion (IBI).
 
 ## 9. Estimators and free energies
 
