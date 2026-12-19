@@ -24,6 +24,7 @@ from ..evaluate import FrameEvaluator
 from ..io.trees import load_tree, save_tree
 from ..models.model import Model, save_model
 from ..objectives.base import Objective, StateData
+from ..objectives.weighting import Weighting
 from ..statepoint import Configuration, Ensemble, StatePoint
 
 __all__ = ["Trainer"]
@@ -54,11 +55,13 @@ class Trainer:
         checkpoint_every: updates between checkpoints.
         max_halvings: step halvings allowed in a row before giving up on non-finite values.
         seed: base seed for sampling.
+        weighting: scheme multiplying the term losses (``diffcg.objectives.weighting``); default all 1.
     """
 
     def __init__(self, model: Model, statepoints: Sequence[StatePoint], objectives: Sequence[Objective], sampler,
                  optimizer: optax.GradientTransformation, *, ess_fraction: float = 0.5, run_dir=None,
-                 checkpoint_every: int = 10, max_halvings: int = 6, seed: int = 0):
+                 checkpoint_every: int = 10, max_halvings: int = 6, seed: int = 0,
+                 weighting: Weighting | None = None):
         self.model, self.sampler, self.optimizer = model, sampler, optimizer
         self.statepoints = {sp.name: sp for sp in statepoints}
         if len(self.statepoints) != len(statepoints):
@@ -74,6 +77,8 @@ class Trainer:
         self.ess_fraction = float(ess_fraction)
         self.run_dir = None if run_dir is None else Path(run_dir)
         self.checkpoint_every, self.max_halvings, self.seed = int(checkpoint_every), int(max_halvings), int(seed)
+        self.weighting = Weighting() if weighting is None else weighting
+        self.weighting.bind(names)
         self.needs_virial = {n: any(o.needs_virial and n in o.statepoints for o in self.objectives)
                              for n in self.statepoints}
         self.evaluators = {n: FrameEvaluator(model, sp.topology) for n, sp in self.statepoints.items()}
@@ -112,7 +117,7 @@ class Trainer:
             for n, e in self.ensembles.items()
         }
 
-    def _loss(self, params, data):
+    def _loss(self, params, data, weights):
         states = {}
         for n, d in data.items():
             sp = self.statepoints[n]
@@ -125,7 +130,7 @@ class Trainer:
         terms, preds = {}, {}
         for o in self.objectives:
             loss, aux = o.value(params, states)
-            total = total + loss
+            total = total + weights[o.name] * loss
             terms[o.name] = loss
             if "prediction" in aux:
                 preds[o.name] = aux["prediction"]
@@ -138,7 +143,8 @@ class Trainer:
                     for n, ev in sorted(self.evaluators.items()))
         if key not in self._jitted:
             self._jitted[key] = jax.jit(jax.value_and_grad(self._loss, has_aux=True))
-        return self._jitted[key](params, self._data())
+        w = {k: jnp.asarray(v) for k, v in self.weighting.weights(self.step).items()}
+        return self._jitted[key](params, self._data(), w)
 
     # -------------------------------------------------------------------- loop
     def run(self, params, n_updates: int, opt_state=None):
@@ -176,10 +182,12 @@ class Trainer:
             if self.step >= target:
                 break
             prev = (params, opt_state, grads)
+            weights_used = self.weighting.weights(self.step)
             params, opt_state = self._apply(params, opt_state, grads, mask)
             self.step += 1
+            self.weighting.update({k: float(v) for k, v in aux["terms"].items()}, self.step)
             # the record holds the loss at the parameters this update started from
-            rec = {"step": self.step, "loss": float(loss),
+            rec = {"step": self.step, "loss": float(loss), "weights": weights_used,
                    "terms": {k: float(v) for k, v in aux["terms"].items()},
                    "ess": {k: float(v) for k, v in aux["ess"].items()},
                    "predictions": {k: _to_float(v) for k, v in aux["predictions"].items() if np.size(v) <= 8},
@@ -209,7 +217,9 @@ class Trainer:
         np.savez(d / "opt_state.npz", **{f"leaf_{i:05d}": np.asarray(x) for i, x in enumerate(leaves)})
         (d / "trainer.json").write_text(json.dumps(
             {"step": self.step, "lr_factor": self.lr_factor, "n_samples": self._n_samples, "seed": self.seed}))
-        (d / "objective_state.json").write_text(json.dumps({o.name: o.state() for o in self.objectives}))
+        state = {o.name: o.state() for o in self.objectives}
+        state["__weighting__"] = self.weighting.state()
+        (d / "objective_state.json").write_text(json.dumps(state))
         for n, ens in self.ensembles.items():
             s = d / "states" / n
             s.mkdir(exist_ok=True)
@@ -238,6 +248,7 @@ class Trainer:
         states = json.loads((d / "objective_state.json").read_text())
         for o in self.objectives:
             o.load_state(states.get(o.name, {}))
+        self.weighting.load_state(states.get("__weighting__", {}))
         for n in self.statepoints:
             s = d / "states" / n
             if not s.exists():
