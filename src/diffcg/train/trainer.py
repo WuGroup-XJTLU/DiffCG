@@ -124,7 +124,7 @@ class Trainer:
             res = self.evaluators[n](params, d["positions"], d["boxes"], virial=self.needs_virial[n])
             lw = log_weights(res.energy, d["u_eta"], sp.beta)
             states[n] = StateData(weights=jnp.exp(lw), ess=effective_sample_size(lw), u_theta=res.energy,
-                                  virial=res.virial, kinetic=d["kinetic"], boxes=d["boxes"], cache=d["cache"],
+                                  u_eta=d["u_eta"], virial=res.virial, kinetic=d["kinetic"], boxes=d["boxes"], cache=d["cache"],
                                   beta=sp.beta)
         total = 0.0
         terms, preds = {}, {}

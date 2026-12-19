@@ -31,6 +31,7 @@ class StateData:
     weights: jax.Array  # [F] reweighting weights eta -> theta
     ess: jax.Array  # effective sample size
     u_theta: jax.Array  # [F]
+    u_eta: jax.Array  # [F] energies at the sampling parameters
     virial: jax.Array | None  # [F, 3, 3] if any term needs it
     kinetic: jax.Array  # [F]
     boxes: jax.Array  # [F, 3]
