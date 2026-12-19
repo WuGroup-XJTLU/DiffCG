@@ -20,9 +20,9 @@ from typing import Literal
 import numpy as np
 
 from ..topology import Topology
-from ..units import NM_PER_ANGSTROM, PS_PER_FS
+from ..units import KJ_PER_KCAL, NM_PER_ANGSTROM, PS_PER_FS
 
-__all__ = ["LammpsData", "read_lammps_data", "write_lammps_data"]
+__all__ = ["LammpsData", "LammpsDump", "read_lammps_data", "read_lammps_dump", "write_lammps_data"]
 
 Units = Literal["real", "nm"]
 _LENGTH = {"real": NM_PER_ANGSTROM, "nm": 1.0}
@@ -328,3 +328,105 @@ def write_lammps_data(
             out += ["", section, ""]
             out += [f"{k + 1} {t[k] + 1} " + " ".join(str(a + 1) for a in idx[k]) for k in range(len(idx))]
     Path(path).write_text("\n".join(out) + "\n")
+
+
+# ------------------------------------------------------------------------------------------------ dump files
+_FORCE = {"real": KJ_PER_KCAL / NM_PER_ANGSTROM, "nm": 1.0}  # kcal mol^-1 A^-1 -> kJ mol^-1 nm^-1
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class LammpsDump:
+    """Frames of a LAMMPS dump in DiffCG units, atoms ordered by id.
+
+    ``positions [F, n, 3]`` (nm; unwrapped when the dump has ``xu``/image flags, else as written), ``boxes
+    [F, 3]`` (nm), ``forces``/``velocities`` ``[F, n, 3]`` (kJ mol^-1 nm^-1, nm/ps) or None, ``timesteps [F]``,
+    ``ids``/``types`` ``[n]`` of the first frame.
+    """
+
+    timesteps: np.ndarray
+    boxes: np.ndarray
+    positions: np.ndarray
+    forces: np.ndarray | None
+    velocities: np.ndarray | None
+    ids: np.ndarray
+    types: np.ndarray
+
+    @property
+    def n_frames(self) -> int:
+        return len(self.timesteps)
+
+
+def _dump_frames(lines):
+    i, n = 0, len(lines)
+    while i < n:
+        if not lines[i].startswith("ITEM: TIMESTEP"):
+            i += 1
+            continue
+        step = int(lines[i + 1].split()[0])
+        if not lines[i + 2].startswith("ITEM: NUMBER OF ATOMS"):
+            raise ValueError(f"line {i + 3}: expected 'ITEM: NUMBER OF ATOMS'")
+        n_atoms = int(lines[i + 3])
+        head = lines[i + 4].split()
+        if head[:3] != ["ITEM:", "BOX", "BOUNDS"]:
+            raise ValueError(f"line {i + 5}: expected 'ITEM: BOX BOUNDS'")
+        if "xy" in head:
+            raise NotImplementedError("triclinic dumps are not supported")
+        bounds = np.array([lines[i + 5 + k].split()[:2] for k in range(3)], float)
+        cols = lines[i + 8].split()[2:]
+        start = i + 9
+        yield step, bounds, cols, lines[start:start + n_atoms]
+        i = start + n_atoms
+
+
+def read_lammps_dump(path: str | Path, *, units: Units = "real", every: int = 1, max_frames: int | None = None
+                     ) -> LammpsDump:
+    """Read an orthogonal-box text dump (``dump custom`` with ``id`` and positions ``x``/``xu``/``xs``, and
+    optionally image flags ``ix iy iz``, forces ``fx fy fz``, velocities ``vx vy vz``).
+
+    ``units="real"`` converts Å, kcal mol^-1 Å^-1 and Å/fs; ``units="nm"`` reads nm, kJ mol^-1 nm^-1, nm/ps.
+    ``every`` keeps every k-th frame; ``max_frames`` stops after that many kept frames.
+    """
+    if units not in _LENGTH:
+        raise ValueError(f"units must be 'real' or 'nm', got {units!r}")
+    lines = Path(path).read_text().splitlines()
+    steps, boxes, pos, frc, vel = [], [], [], [], []
+    ids0 = types0 = None
+    for k, (step, bounds, cols, rows) in enumerate(_dump_frames(lines)):
+        if k % every:
+            continue
+        data = np.array([r.split() for r in rows], float)
+        col = {c: j for j, c in enumerate(cols)}
+        order = np.argsort(data[:, col["id"]])
+        data = data[order]
+        lo, length = bounds[:, 0], bounds[:, 1] - bounds[:, 0]
+        if all(c in col for c in ("xu", "yu", "zu")):
+            x = data[:, [col["xu"], col["yu"], col["zu"]]] - lo
+        elif all(c in col for c in ("x", "y", "z")):
+            x = data[:, [col["x"], col["y"], col["z"]]] - lo
+            if all(c in col for c in ("ix", "iy", "iz")):
+                x = x + data[:, [col["ix"], col["iy"], col["iz"]]] * length
+        elif all(c in col for c in ("xs", "ys", "zs")):
+            x = data[:, [col["xs"], col["ys"], col["zs"]]] * length
+            if all(c in col for c in ("ix", "iy", "iz")):
+                x = x + data[:, [col["ix"], col["iy"], col["iz"]]] * length
+        else:
+            raise ValueError(f"{path}: no position columns in {cols}")
+        ids = data[:, col["id"]].astype(np.int64)
+        if ids0 is None:
+            ids0 = ids
+            types0 = data[:, col["type"]].astype(np.int64) if "type" in col else np.ones(len(ids), np.int64)
+        elif not np.array_equal(ids, ids0):
+            raise ValueError(f"{path}: timestep {step} has different atom ids")
+        steps.append(step)
+        boxes.append(length * _LENGTH[units])
+        pos.append(x * _LENGTH[units])
+        if all(c in col for c in ("fx", "fy", "fz")):
+            frc.append(data[:, [col["fx"], col["fy"], col["fz"]]] * _FORCE[units])
+        if all(c in col for c in ("vx", "vy", "vz")):
+            vel.append(data[:, [col["vx"], col["vy"], col["vz"]]] * _VELOCITY[units])
+        if max_frames is not None and len(steps) >= max_frames:
+            break
+    if not steps:
+        raise ValueError(f"{path}: no frames")
+    stack = lambda xs: np.stack(xs) if len(xs) == len(steps) else None
+    return LammpsDump(np.array(steps), np.stack(boxes), np.stack(pos), stack(frc), stack(vel), ids0, types0)

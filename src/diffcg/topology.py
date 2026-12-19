@@ -13,7 +13,7 @@ from collections.abc import Sequence
 import numpy as np
 import scipy.sparse as sp
 
-__all__ = ["Topology", "pair_name"]
+__all__ = ["Topology", "angles_and_dihedrals", "chain_name", "pair_name"]
 
 _KINDS = {"bonds": 2, "angles": 3, "dihedrals": 4}
 
@@ -21,6 +21,30 @@ _KINDS = {"bonds": 2, "angles": 3, "dihedrals": 4}
 def pair_name(a: str, b: str) -> str:
     """Canonical name of an unordered type pair, e.g. ``pair_name("B", "A") == "A-B"``."""
     return "-".join(sorted((a, b)))
+
+
+def chain_name(names: Sequence[str]) -> str:
+    """Canonical name of a bonded chain of types read in either direction, e.g. ``"C-B-A" -> "A-B-C"``."""
+    fwd, rev = "-".join(names), "-".join(reversed(names))
+    return min(fwd, rev)
+
+
+def angles_and_dihedrals(bonds: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """All angles ``(i, j, k)`` and proper dihedrals ``(i, j, k, l)`` implied by a bond graph of ``n`` beads.
+
+    Each angle and dihedral appears once (the order is deterministic); three-membered rings give no dihedrals.
+    """
+    bonds = np.asarray(bonds, dtype=np.int64).reshape(-1, 2)
+    nbr: list[list[int]] = [[] for _ in range(n)]
+    for i, j in bonds:
+        nbr[i].append(int(j))
+        nbr[j].append(int(i))
+    nbr = [sorted(set(x)) for x in nbr]
+    angles = [(a, j, c) for j in range(n) for ia, a in enumerate(nbr[j]) for c in nbr[j][ia + 1:]]
+    dihedrals = []
+    for j, k in sorted({(min(int(a), int(b)), max(int(a), int(b))) for a, b in bonds}):
+        dihedrals += [(i, j, k, m) for i in nbr[j] if i != k for m in nbr[k] if m not in (j, i)]
+    return (np.asarray(angles, np.int32).reshape(-1, 3), np.asarray(dihedrals, np.int32).reshape(-1, 4))
 
 
 def _as_index_array(x, width: int, name: str) -> np.ndarray:
@@ -100,6 +124,34 @@ class Topology:
             set_(kind, idx)
             set_(tkey, t)
             set_(kind[:-1] + "_type_names", names)
+
+    @classmethod
+    def from_bonds(cls, type_names: Sequence[str], types, masses, bonds, *, molecules=None, angles: bool = True,
+                   dihedrals: bool = True) -> Topology:
+        """Topology whose bonded types are named after the bead types (``"A-B"``, ``"A-B-A"``, ...).
+
+        Angles and dihedrals are generated from the bond graph when requested; molecules default to the connected
+        components of the bond graph.
+        """
+        from scipy.sparse.csgraph import connected_components
+
+        type_names = tuple(str(t) for t in type_names)
+        types = np.asarray(types, np.int32)
+        n = len(types)
+        bonds = _as_index_array(bonds, 2, "bonds")
+        if molecules is None:
+            graph = sp.coo_matrix((np.ones(len(bonds)), (bonds[:, 0], bonds[:, 1])), shape=(n, n))
+            molecules = connected_components(graph, directed=False)[1]
+        ang, dih = angles_and_dihedrals(bonds, n)
+        lists = {"bonds": bonds, "angles": ang if angles else ang[:0], "dihedrals": dih if dihedrals else dih[:0]}
+        kw = {}
+        for kind, idx in lists.items():
+            names = [chain_name([type_names[t] for t in types[row]]) for row in idx]
+            unique = tuple(sorted(set(names)))
+            kw[kind] = idx
+            kw[kind[:-1] + "_types"] = np.array([unique.index(x) for x in names], np.int32)
+            kw[kind[:-1] + "_type_names"] = unique
+        return cls(type_names=type_names, types=types, masses=masses, molecules=molecules, **kw)
 
     # ------------------------------------------------------------------ sizes
     @property

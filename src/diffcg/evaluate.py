@@ -142,6 +142,22 @@ class FrameEvaluator:
     def energies(self, params, positions, boxes):
         return self(params, positions, boxes).energy
 
+    def forces(self, params, positions, boxes) -> jax.Array:
+        """Per-frame forces ``[F, N, 3]`` (kJ mol^-1 nm^-1) at ``params``. Call :meth:`prepare` first."""
+        if not self._ready:
+            raise RuntimeError("call prepare(positions, boxes) before evaluating frames with pair terms")
+        builder = self.builder
+        key = ("forces", None if builder is None else builder.capacity)
+        if key not in self._fns:
+            def one(p, a):
+                s = self.state(a[0], a[1])
+                edges = None if builder is None else builder.build(s)
+                return self.potential(p, s, edges).forces
+
+            batch = self.batch_size if self.batch_size > 1 else None
+            self._fns[key] = jax.jit(lambda p, x, b: jax.lax.map(lambda a: one(p, a), (x, b), batch_size=batch))
+        return self._fns[key](params, jnp.asarray(positions), jnp.asarray(boxes))
+
 
 def _count(builder, state):
     edges = builder.build(state)
