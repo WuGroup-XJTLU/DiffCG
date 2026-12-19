@@ -31,7 +31,7 @@ electrostatics in CG models, ascg-agent's IBI pipeline (it stays independent on 
 | Date | Decision | Notes |
 |---|---|---|
 | 2026-12-20 | v2 is a rewrite in `WuGroup-XJTLU/DiffCG`; no v0.1 API compatibility | v0.1 is tagged `v0.1.0` at `f17ab82` |
-| 2026-12-20 | m3md is a separate package; DiffCG depends on it (≥ 0.1.2) | `Chenghao-Wu/m3md` (Apache-2.0). The user will make it public; until then DiffCG's CI cannot install it |
+| 2026-12-20 | m3md is a separate package; DiffCG depends on it (≥ 0.1.3) | `Chenghao-Wu/m3md` (Apache-2.0). The user will make it public; until then DiffCG's CI cannot install it |
 | 2026-12-20 | FM, REM, IBI are required for v2.0 | IMC deferred |
 | 2026-12-20 | ascg-agent stays independent | No shared code required; reference formats should stay convertible |
 | 2026-12-20 | fastMD is the production engine for CG runs | It has no NN potentials, so NN models run in m3md only |
@@ -332,7 +332,10 @@ and 3.12.
 
 1. Done 2026-12-20: tag `v0.1.0` is the exact DiffCG-water version (source hash `474c85d6…`); `v0.1.1` on
    `main` lowers `requires-python` to 3.11 and adds CPU CI for Python 3.11–3.13.
-2. Fixed-topology angle and dihedral potentials (kernel + resolve, like `pair_potential`), with virials.
+2. Fixed-topology angle and dihedral potentials: done 2026-12-20 in `v0.1.3`. `bond_potential`, `angle_potential`,
+   `dihedral_potential` take a kernel on r², θ or φ (IUPAC) and `resolve(params, types)`; forces and virial come
+   from one gradient over the chain vectors. Array parameters of `harmonic_bonds`/`fene_bonds` are now indexed by
+   bond type (they were indexed by particle).
 3. Exclusions 1-3 and 1-4: done 2026-12-20 in `v0.1.2`. `exclusion_mask` accepts any pair list (DiffCG builds it
    with `Topology.excluded_pairs`); it previously kept all but one exclusion of a particle that was the lower
    index of several pairs (branch points, 1-3/1-4 lists). Per-type-pair table resolution stays in DiffCG.

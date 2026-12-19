@@ -2,7 +2,8 @@
 
 A table term holds one :class:`~diffcg.models.splines.CubicSpline` grid and, as parameters, one vector of knot
 values per type pair (or bonded type), keyed by name: ``params = {"A-A": y, "A-B": y, ...}``. The term turns
-into an m3md potential, so energies, forces and virials come from m3md's pair machinery.
+into an m3md potential, so energies, forces and virials come from m3md (pair kernels over the neighbour list,
+fixed-term kernels over the topology's bonds, angles and dihedrals).
 """
 
 from __future__ import annotations
@@ -11,12 +12,13 @@ from collections.abc import Sequence
 
 import jax.numpy as jnp
 import numpy as np
+from m3md.bonded import angle_potential, bond_potential, dihedral_potential
 from m3md.potential import pair_potential
 
-from ..topology import pair_name
+from ..topology import Topology, pair_name
 from .splines import CubicSpline
 
-__all__ = ["PairTable", "smooth_switch"]
+__all__ = ["AngleTable", "BondTable", "DihedralTable", "PairTable", "smooth_switch"]
 
 
 def smooth_switch(r, r_on: float, r_cut: float):
@@ -27,7 +29,26 @@ def smooth_switch(r, r_on: float, r_cut: float):
     return jnp.where(r < r_on, 1.0, jnp.where(r < r_cut, inner, 0.0))
 
 
-class PairTable:
+class _Table:
+    """Knot grid plus one knot-value vector per name in ``self.names``."""
+
+    spline: CubicSpline
+    names: tuple[str, ...]
+
+    @property
+    def knots(self) -> np.ndarray:
+        return self.spline.knots
+
+    def init_params(self, value: float = 0.0) -> dict[str, jnp.ndarray]:
+        """Knot values for every tabulated name, all equal to ``value``."""
+        return {name: jnp.full(self.spline.n_knots, value) for name in self.names}
+
+    def stack(self, params) -> jnp.ndarray:
+        """``[P, K]`` knot values in the order of ``names``."""
+        return jnp.stack([jnp.asarray(params[name]) for name in self.names])
+
+
+class PairTable(_Table):
     """Non-bonded pair potential tabulated on ``n_knots`` uniform knots in ``[r_min, r_cut]``.
 
     The energy of a pair of types ``(a, b)`` at distance ``r`` is ``spline(y_ab, r) * smooth_switch(r)``: zero
@@ -81,16 +102,8 @@ class PairTable:
         self._table = table
 
     @property
-    def knots(self) -> np.ndarray:
-        return self.spline.knots
-
-    def init_params(self, value: float = 0.0) -> dict[str, jnp.ndarray]:
-        """Knot values for every tabulated pair, all equal to ``value``."""
-        return {name: jnp.full(self.spline.n_knots, value) for name in self.pair_names}
-
-    def stack(self, params) -> jnp.ndarray:
-        """``[P, K]`` knot values in the order of ``pair_names``."""
-        return jnp.stack([jnp.asarray(params[name]) for name in self.pair_names])
+    def names(self) -> tuple[str, ...]:
+        return self.pair_names
 
     def pair_energy(self, params, r, species_i, species_j):
         """Energy of pairs at distances ``r`` between beads of species ``species_i``, ``species_j``."""
@@ -119,3 +132,113 @@ class PairTable:
             f"PairTable(pairs={self.pair_names}, r=[{self.r_min}, {self.r_cut}], r_on={self.r_on}, "
             f"K={self.spline.n_knots})"
         )
+
+
+class _BondedTable(_Table):
+    """Shared code of the bond, angle and dihedral tables."""
+
+    kind: str  # "bond", "angle" or "dihedral": selects the topology lists
+    _factory = None
+
+    def __init__(self, type_names: Sequence[str], spline: CubicSpline):
+        self.names = tuple(str(t) for t in type_names)
+        if not self.names or len(set(self.names)) != len(self.names):
+            raise ValueError(f"need distinct {self.kind} type names, got {self.names}")
+        self.spline = spline
+
+    @property
+    def type_names(self) -> tuple[str, ...]:
+        return self.names
+
+    def energy(self, params, x, rows):
+        """Energy of terms with coordinate ``x`` whose types are ``rows`` (indices into ``type_names``)."""
+        return self.spline.rows(self.stack(params), rows, x)
+
+    def terms(self, topology: Topology) -> tuple[np.ndarray, np.ndarray]:
+        """The topology's terms of the tabulated types and their rows in ``type_names``."""
+        idx = getattr(topology, self.kind + "s")
+        names = getattr(topology, self.kind + "_type_names")
+        missing = set(self.names) - set(names)
+        if missing:
+            raise ValueError(f"{self.kind} types {sorted(missing)} are not in the topology ({names})")
+        index = {name: k for k, name in enumerate(self.names)}
+        row_of_type = np.array([index.get(name, -1) for name in names], np.int32)
+        rows = row_of_type[getattr(topology, self.kind + "_types")]
+        keep = rows >= 0
+        return idx[keep], rows[keep]
+
+    def _coordinate(self, x):
+        return x
+
+    def potential(self, topology: Topology):
+        """m3md potential of this term over the topology's terms (params = the dict of knot values)."""
+        idx, rows = self.terms(topology)
+        if len(idx) == 0:
+            raise ValueError(f"the topology has no {self.kind}s of types {self.names}")
+
+        def resolve(params, types):
+            return self.stack(params), types
+
+        def kernel(x, term_params):
+            Y, r = term_params
+            return self.spline.rows(Y, r, self._coordinate(x))
+
+        return type(self)._factory(idx, kernel, resolve, types=rows)
+
+
+class BondTable(_BondedTable):
+    """Bond potential tabulated in the bond length ``r`` (nm) on ``n_knots`` uniform knots in
+    ``[r_min, r_max]``, continued linearly outside (a prior should keep bonds in range).
+
+    Args:
+        type_names: tabulated bond type names (``Topology.bond_type_names``); bonds of other types are left out.
+    """
+
+    kind = "bond"
+    _factory = staticmethod(bond_potential)
+
+    def __init__(self, type_names: Sequence[str], *, r_min: float, r_max: float, n_knots: int,
+                 bc: str = "not-a-knot"):
+        if not 0.0 <= r_min < r_max:
+            raise ValueError("need 0 <= r_min < r_max")
+        super().__init__(type_names, CubicSpline(np.linspace(r_min, r_max, n_knots), bc=bc))
+
+    def _coordinate(self, r2):  # m3md bond kernels receive squared lengths
+        return jnp.sqrt(r2)
+
+    def __repr__(self) -> str:
+        k = self.knots
+        return f"BondTable(types={self.names}, r=[{k[0]}, {k[-1]}], K={self.spline.n_knots})"
+
+
+class AngleTable(_BondedTable):
+    """Angle potential tabulated in the bond angle ``theta`` (radians) on ``n_knots`` uniform knots in
+    ``[theta_min, theta_max]`` (default ``[0, pi]``), continued linearly outside."""
+
+    kind = "angle"
+    _factory = staticmethod(angle_potential)
+
+    def __init__(self, type_names: Sequence[str], *, n_knots: int, theta_min: float = 0.0,
+                 theta_max: float = np.pi, bc: str = "not-a-knot"):
+        if not 0.0 <= theta_min < theta_max <= np.pi:
+            raise ValueError("need 0 <= theta_min < theta_max <= pi")
+        super().__init__(type_names, CubicSpline(np.linspace(theta_min, theta_max, n_knots), bc=bc))
+
+    def __repr__(self) -> str:
+        k = self.knots
+        return f"AngleTable(types={self.names}, theta=[{k[0]:.4g}, {k[-1]:.4g}], K={self.spline.n_knots})"
+
+
+class DihedralTable(_BondedTable):
+    """Proper dihedral potential, a periodic spline in ``phi`` (radians, IUPAC convention, 0 = cis) on
+    ``n_knots`` uniform knots ``-pi + 2 pi k / n_knots``."""
+
+    kind = "dihedral"
+    _factory = staticmethod(dihedral_potential)
+
+    def __init__(self, type_names: Sequence[str], *, n_knots: int):
+        knots = -np.pi + 2.0 * np.pi * np.arange(n_knots) / n_knots
+        super().__init__(type_names, CubicSpline(knots, bc="periodic", period=2.0 * np.pi))
+
+    def __repr__(self) -> str:
+        return f"DihedralTable(types={self.names}, K={self.spline.n_knots}, periodic)"
