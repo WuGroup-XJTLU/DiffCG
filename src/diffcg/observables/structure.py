@@ -72,8 +72,13 @@ class _FrameObservable:
         raise NotImplementedError
 
     def batch(self, positions, boxes):
-        """``[F, rows, nbins]`` for frames ``[F, N, 3]`` and boxes ``[F, 3]`` (one frame at a time)."""
-        return jax.lax.map(lambda a: self(a[0], a[1]), (jnp.asarray(positions), jnp.asarray(boxes)))
+        """``[F, rows, nbins]`` for frames ``[F, N, 3]`` and boxes ``[F, 3]`` (one frame at a time).
+
+        The map is jitted once per observable, so repeated calls with the same shapes do not recompile."""
+        fn = self.__dict__.get("_batch_fn")
+        if fn is None:
+            fn = self._batch_fn = jax.jit(lambda p, b: jax.lax.map(lambda a: self(a[0], a[1]), (p, b)))
+        return fn(jnp.asarray(positions), jnp.asarray(boxes))
 
     @property
     def centres(self) -> np.ndarray:

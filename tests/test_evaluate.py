@@ -109,6 +109,48 @@ def test_virial_trace_is_strain_derivative_and_gradients_flow():
     assert all(np.all(np.isfinite(v)) for v in jax.tree_util.tree_leaves(gp))
 
 
+def test_remat_gives_the_same_values_and_gradients():
+    top, frames, boxes = liquid_frames(seed=4)
+    model = liquid_model(top)
+    params = random_params(model)
+    kin = np.full(len(frames), 1.5 * top.n_particles * 2.5)
+    out = []
+    for remat in (False, True):
+        ev = FrameEvaluator(model, top, remat=remat).prepare(frames, boxes)
+
+        def loss(p, ev=ev):
+            r = ev(p, frames, boxes, virial=True)
+            w = jax.nn.softmax(-(r.energy - r.energy.mean()) / 2.5)
+            return jnp.sum(w * pressure(r.virial, kin, boxes))
+
+        out.append(jax.value_and_grad(loss)(params))
+    (v0, g0), (v1, g1) = out
+    np.testing.assert_allclose(v1, v0, rtol=1e-12)
+    for a, b in zip(jax.tree_util.tree_leaves(g1), jax.tree_util.tree_leaves(g0), strict=True):
+        np.testing.assert_allclose(a, b, rtol=1e-10, atol=1e-12)
+
+def test_compiled_functions_are_reused():
+    """Evaluations and observables of new frames with the same shapes must not recompile (slow on GPUs)."""
+    from diffcg.observables import RDF
+
+    top, frames, boxes = liquid_frames(seed=5)
+    model = liquid_model(top)
+    params = random_params(model)
+    ev = FrameEvaluator(model, top).prepare(frames, boxes)
+    ev(params, frames, boxes)
+    ev.prepare(frames, boxes)  # compiles the pair count once more, for the final capacity
+    n_fns, cap = len(ev._fns), ev.builder.capacity
+    for _ in range(2):
+        frames, boxes = frames[::-1], boxes[::-1]  # same pair counts, new frame order
+        ev.prepare(frames, boxes)
+        ev(params, frames, boxes)
+    assert ev.builder.capacity == cap and len(ev._fns) == n_fns
+    assert all(fn._cache_size() == 1 for fn in ev._fns.values())
+    rdf = RDF(top, r_cut=0.9, nbins=20)
+    rdf.batch(frames, boxes)
+    rdf.batch(frames[::-1], boxes[::-1])
+    assert rdf._batch_fn._cache_size() == 1
+
 def test_pressure_overflow_and_errors():
     top, frames, boxes = liquid_frames()
     model = liquid_model(top)

@@ -9,7 +9,7 @@ decision changes.
 ```bash
 .venv/bin/python -m pytest                      # CPU tiers (x64 by default; DIFFCG_TEST_X64=0 for float32)
 .venv/bin/python -m pytest -m "gpu or fastmd"   # needs a CUDA GPU / the fastmd module
-.venv/bin/python -m ruff check src tests
+.venv/bin/python -m ruff check src tests examples
 (cd external/m3md && ../../.venv/bin/python -m pytest -q)   # m3md's own suite
 ```
 

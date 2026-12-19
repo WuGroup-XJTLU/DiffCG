@@ -46,6 +46,7 @@ class M3MDSampler:
         self._potentials: dict[str, object] = {}
         self._evaluators: dict[str, FrameEvaluator] = {}
         self._jitted: dict[tuple, object] = {}
+        self._capacity: dict[str, int] = {}
 
     # ------------------------------------------------------------------ setup
     def _potential(self, sp: StatePoint):
@@ -69,6 +70,13 @@ class M3MDSampler:
             out = pot(params, state, None)
             return MDState(state=state, forces=out.forces, energies=out.energy, edges=edges)
         return m3md.initialize(pot, params, builder, state)
+
+    def _init_fn(self, sp, builder):
+        key = ("init", sp.name, None if builder is None else builder.capacity)
+        if key not in self._jitted:
+            self._potential(sp)  # build it outside jit: it holds constant arrays that must not become tracers
+            self._jitted[key] = jax.jit(lambda params, state: self._initialize(sp, params, builder, state))
+        return self._jitted[key]
 
     def _advance_fn(self, sp, builder, n_steps):
         key = ("advance", sp.name, None if builder is None else builder.capacity, n_steps)
@@ -128,13 +136,13 @@ class M3MDSampler:
         if start.velocities is None:
             state = maxwell_velocities(state, k_vel, sp.kT)
         builder = self.model.neighbor_builder(top, skin=s.skin, candidates=self.candidates)
-        if builder is not None:
+        if builder is not None:  # the capacity only grows, so later samples reuse the compiled functions
             builder = builder.resolve(state)
-            builder = builder.with_capacity(builder.estimate_capacity(state))
-        md = self._initialize(sp, params, builder, state)
+            builder = builder.with_capacity(max(builder.estimate_capacity(state), self._capacity.get(sp.name, 0)))
+        md = self._init_fn(sp, builder)(params, state)
         while builder is not None and bool(md.edges.overflow):
             builder = builder.with_capacity(int(builder.capacity * self.realloc_factor) + 1)
-            md = self._initialize(sp, params, builder, state)
+            md = self._init_fn(sp, builder)(params, state)
 
         steps_per_chunk = s.chunk_frames * s.stride
         done = 0
@@ -154,6 +162,8 @@ class M3MDSampler:
                 lst.append(np.asarray(x))
             stored += n
         pos, box, kin, u_md = (np.concatenate(x) for x in (pos, box, kin, u_md))
+        if builder is not None:
+            self._capacity[sp.name] = int(builder.capacity)
 
         ev = self._evaluators.get(sp.name)
         if ev is None:
@@ -172,7 +182,9 @@ class M3MDSampler:
             None if builder is None else int(builder.capacity), "max_abs_u_md_minus_u_eta_kT": dev,
             "wall_time_s": time.perf_counter() - t0, "m3md": m3md.__version__, "jax": jax.__version__,
         }
-        if dev > 1e-3:
+        # rounding of a sum of many pair terms: allow 100 ulp of the largest energy (float32: ~1e-5 relative)
+        tol = max(1e-3, 100 * np.finfo(u_eta.dtype).eps * float(np.max(np.abs(u_eta), initial=0.0)) / sp.kT)
+        if dev > tol:
             _log.warning("%s: MD and evaluator energies differ by up to %.3g kT", sp.name, dev)
         ensemble = Ensemble(sp.name, pos, box, kin, u_eta, jax.tree_util.tree_map(jnp.asarray, params), meta)
         return ensemble, end
