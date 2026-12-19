@@ -356,6 +356,15 @@ and 3.12.
 | 3 NN + phase equilibria | DPA4C port; FEP/BAR/offsets/bridging; thermo; DiffTTC; m3md NPT; NPT and coexistence validation | Water STR → STR+FE regression (T_m 270 ± 1 K); DiffTTC runs with a tabulated polymer model (diffcg-PE pilot) |
 | 4 Release | CLI and config polish; docs site; tutorials (LJ mixture, 1-bead mixture, polymer melt, water DiffTTC); CHANGELOG, CITATION.cff | A group member builds a model for a new system without help → v2.0.0 (internal) |
 
+Status on 2026-12-20:
+- Phase 0: gate passed on a Xipu RTX 3090 (m3md 136 and DiffCG 123 tests with CUDA JAX). CI is green except for
+  the m3md install, which waits for m3md to become public.
+- Phase 1: all items in place. The LJ mixture gate passes (single and multistate). The polystyrene gate runs with
+  `examples/polystyrene/difftre_4state.py`.
+- Phase 2: mapping, LAMMPS dumps, FM (linear solve and SGD), REM (objective) and IBI are in place, with
+  known-answer tests on mixtures and chains. Still open: fastMD sampler/export/`check-engines`, and the
+  comparison with ascg-agent.
+
 Downstream users that test the design early: diffcg-PE (crystallizable CG polyethylene: tables + DiffTTC + fastMD),
 diffcg-ra, diffcgmap.
 
@@ -365,6 +374,7 @@ diffcg-ra, diffcgmap.
 |---|---|
 | fastMD tables differ from the JAX spline, so samples are not from exp(−βU_η) | Fine export grids; per-resample spread check; `check-engines` in CI on GPU |
 | m3md too slow for large polymer melts during training | Sample with fastMD for tabulated models; m3md for small systems and NN models |
+| GPU compile times (tens of seconds per function on an RTX 3090) | Cache every jitted function; neighbour capacities only grow, so shapes stay fixed between resamples |
 | JAX and fastMD sharing one GPU | No JAX preallocation; option to run fastMD as a subprocess |
 | Training robustness (2 of 3 water seeds diverged) | Guards, logged ESS, multi-seed regression runs |
 | Three code lineages to merge | Port module by module with tests, behind the phase gates |
