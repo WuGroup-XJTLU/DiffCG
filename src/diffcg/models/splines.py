@@ -92,48 +92,55 @@ class CubicSpline:
         self._x = ext  # knots including the periodic closure
 
     # ------------------------------------------------------------- internals
-    def _segments(self, y, x):
-        y = jnp.asarray(y)
-        xk = jnp.asarray(self._x, dtype=y.dtype)
-        m = jnp.asarray(self._C, dtype=y.dtype) @ y
+    def _evaluate(self, Y, rows, x, derivative: bool):
+        """Value (or derivative) of row ``rows`` of the stacked knot values ``Y [P, K]`` at ``x``."""
+        Y = jnp.asarray(Y)
+        dt = Y.dtype
+        x = jnp.asarray(x, dtype=dt)
+        rows = jnp.broadcast_to(jnp.asarray(rows, dtype=jnp.int32), x.shape)
+        xk = jnp.asarray(self._x, dtype=dt)
+        M = Y @ jnp.asarray(self._C.T, dtype=dt)  # second derivatives of every row, [P, K]
         if self.bc == "periodic":
             x = xk[0] + jnp.mod(x - xk[0], self.period)
-            y_ext, m_ext = jnp.append(y, y[0]), jnp.append(m, m[0])
-        else:
-            y_ext, m_ext = y, m
+            Y = jnp.concatenate([Y, Y[:, :1]], axis=1)
+            M = jnp.concatenate([M, M[:, :1]], axis=1)
         i = jnp.clip(jnp.searchsorted(xk, x, side="right") - 1, 0, len(self._x) - 2)
         h = xk[i + 1] - xk[i]
         a = (xk[i + 1] - x) / h
         b = (x - xk[i]) / h
-        return x, i, h, a, b, y_ext, m_ext
+        y0, y1, m0, m1 = Y[rows, i], Y[rows, i + 1], M[rows, i], M[rows, i + 1]
+        if derivative:
+            inside = (y1 - y0) / h + h * (-(3.0 * a**2 - 1.0) * m0 + (3.0 * b**2 - 1.0) * m1) / 6.0
+        else:
+            inside = y0 * a + y1 * b + ((a**3 - a) * m0 + (b**3 - b) * m1) * h**2 / 6.0
+        if self.bc == "periodic":
+            return inside
+        x0, x1 = float(self._x[0]), float(self._x[-1])  # Python floats keep float32 inputs float32
+        h0, h1 = float(self._x[1]) - x0, x1 - float(self._x[-2])
+        s0 = (Y[rows, 1] - Y[rows, 0]) / h0 - h0 * (2.0 * M[rows, 0] + M[rows, 1]) / 6.0
+        s1 = (Y[rows, -1] - Y[rows, -2]) / h1 + h1 * (M[rows, -2] + 2.0 * M[rows, -1]) / 6.0
+        if derivative:
+            return jnp.where(x < x0, s0, jnp.where(x > x1, s1, inside))
+        out = jnp.where(x < x0, Y[rows, 0] + s0 * (x - x0), inside)
+        return jnp.where(x > x1, Y[rows, -1] + s1 * (x - x1), out)
 
     # ------------------------------------------------------------ evaluation
     def __call__(self, y, x):
         """Spline value at ``x`` (any shape) for knot values ``y`` ``[K]``."""
-        x = jnp.asarray(x, dtype=jnp.asarray(y).dtype)
-        _, i, h, a, b, ye, me = self._segments(y, x)
-        inside = ye[i] * a + ye[i + 1] * b + ((a**3 - a) * me[i] + (b**3 - b) * me[i + 1]) * h**2 / 6.0
-        if self.bc == "periodic":
-            return inside
-        x0, x1 = float(self._x[0]), float(self._x[-1])  # Python floats keep float32 inputs float32
-        h0, h1 = float(self._x[1]) - x0, x1 - float(self._x[-2])
-        s0 = (ye[1] - ye[0]) / h0 - h0 * (2.0 * me[0] + me[1]) / 6.0
-        s1 = (ye[-1] - ye[-2]) / h1 + h1 * (me[-2] + 2.0 * me[-1]) / 6.0
-        out = jnp.where(x < x0, ye[0] + s0 * (x - x0), inside)
-        return jnp.where(x > x1, ye[-1] + s1 * (x - x1), out)
+        return self._evaluate(jnp.asarray(y)[None, :], 0, x, derivative=False)
 
     def derivative(self, y, x):
         """dU/dx at ``x`` (the force on a coordinate is ``-derivative``)."""
-        x = jnp.asarray(x, dtype=jnp.asarray(y).dtype)
-        _, i, h, a, b, ye, me = self._segments(y, x)
-        inside = (ye[i + 1] - ye[i]) / h + h * (-(3.0 * a**2 - 1.0) * me[i] + (3.0 * b**2 - 1.0) * me[i + 1]) / 6.0
-        if self.bc == "periodic":
-            return inside
-        x0, x1 = float(self._x[0]), float(self._x[-1])  # Python floats keep float32 inputs float32
-        h0, h1 = float(self._x[1]) - x0, x1 - float(self._x[-2])
-        s0 = (ye[1] - ye[0]) / h0 - h0 * (2.0 * me[0] + me[1]) / 6.0
-        s1 = (ye[-1] - ye[-2]) / h1 + h1 * (me[-2] + 2.0 * me[-1]) / 6.0
-        return jnp.where(x < x0, s0, jnp.where(x > x1, s1, inside))
+        return self._evaluate(jnp.asarray(y)[None, :], 0, x, derivative=True)
+
+    def rows(self, Y, rows, x):
+        """Evaluate many splines on the same knots at once: point ``x[e]`` uses the knot values
+        ``Y[rows[e]]``. ``Y`` is ``[P, K]``; ``rows`` broadcasts against ``x``. Used for one table per type pair."""
+        return self._evaluate(Y, rows, x, derivative=False)
+
+    def rows_derivative(self, Y, rows, x):
+        """dU/dx for :meth:`rows`."""
+        return self._evaluate(Y, rows, x, derivative=True)
 
     def basis(self, x) -> np.ndarray:
         """``[len(x), K]`` matrix ``Phi`` with ``spline(y, x) == Phi @ y`` (NumPy, float64)."""
