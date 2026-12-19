@@ -76,7 +76,7 @@ mixed in one loss.
 ```
 src/diffcg/
   units.py        constants and conversions (GROMACS units inside, conversion at IO boundaries)
-  topology.py     Topology: types, masses, molecules, bonds/angles/dihedrals + their types, exclusions
+  topology.py     Topology: types, masses, molecules, bonds/angles/dihedrals + their types, exclusions, make_whole
   statepoint.py   StatePoint: T, ensemble (NVT cell / NPT pressure), reference, targets, sampling settings
   reference.py    Reference data format (targets, uncertainties, mapped frames and forces, provenance)
   io/             LAMMPS data/dump, GROMACS via MDAnalysis (optional), v0.1 .tgt targets, npz
