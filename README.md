@@ -22,7 +22,7 @@ m3md is not on PyPI yet. Install it from its repository first, then DiffCG:
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install "jax[cuda12]"                 # or plain "jax" for CPU
-pip install "m3md @ git+https://github.com/Chenghao-Wu/m3md.git@v0.1.1"
+pip install "m3md @ git+https://github.com/Chenghao-Wu/m3md.git@v0.1.2"
 pip install -e ".[dev]"
 pytest
 ```
