@@ -124,6 +124,14 @@ def test_rdf_selection_and_exclusions():
         rdf = RDF(top, r_cut=1.2, nbins=40, pairs=["A-A", "A-B", "B-B"], selection=selection,
                   exclude_bonds=exclude, norm="pairs")
         assert rdf.n_pairs.sum() == expected.sum()
+        # A-B row: kernel sum over the selected A-B pairs / (their number / V) / shell volume
+        ti, tj = top.types[i], top.types[j]
+        sel = expected & (ti != tj)
+        d = pos[j[sel]] - pos[i[sel]]
+        d -= box * np.round(d / box)
+        shell = 4 / 3 * np.pi * (rdf.grid.edges[1:] ** 3 - rdf.grid.edges[:-1] ** 3)
+        ref = kernel(np.linalg.norm(d, axis=1), rdf.grid).sum(0) * BOX**3 / sel.sum() / shell
+        np.testing.assert_allclose(rdf(pos, box)[1], ref, rtol=0, atol=1e-8 * ref.max())
     # _pair_positions maps (i, j) pairs back to their triu index
     k = np.random.default_rng(0).integers(0, len(i), 50)
     np.testing.assert_array_equal(_pair_positions(j[k], i[k], n), k)
