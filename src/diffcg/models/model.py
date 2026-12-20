@@ -91,6 +91,12 @@ class Model:
         return {name: jax.tree_util.tree_map(lambda _, t=self.terms[name].trainable: t, sub)
                 for name, sub in params.items()}
 
+    def stop_untrained(self, params: Mapping) -> dict:
+        """``params`` with ``jax.lax.stop_gradient`` on the terms that do not train, so gradients (which the
+        optimisers mask anyway) are not computed for them."""
+        return {name: sub if self.terms[name].trainable else jax.tree_util.tree_map(jax.lax.stop_gradient, sub)
+                for name, sub in params.items()}
+
     def potential(self, topology: Topology):
         """m3md potential of the whole model for this topology (params = the model's params dict)."""
         return sum_potentials(**{name: term.potential(topology) for name, term in self.terms.items()})

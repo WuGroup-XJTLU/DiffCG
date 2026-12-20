@@ -168,7 +168,7 @@ def force_match_sgd(model: Model, topology: Topology, positions, boxes, forces, 
     ev = FrameEvaluator(model, topology, candidates=candidates).prepare(positions, boxes)
 
     def loss(p, x, b, f):
-        return jnp.mean((ev.forces(p, x, b) - f) ** 2)
+        return jnp.mean((ev.forces(model.stop_untrained(p), x, b) - f) ** 2)
 
     @jax.jit
     def step(p, state, x, b, f):

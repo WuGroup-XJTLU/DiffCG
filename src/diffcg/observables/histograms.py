@@ -5,17 +5,26 @@ The kernel is chemtrain's (``jax_md_mod.custom_quantity.init_rdf``): a sample at
 contributes about 1 in total. Only bins within ``half_window`` bins of the sample are evaluated (DiffCG v0.1
 ``windowed_gaussian_kde``); with the default window of ``ceil(6 sigma / width)`` bins the neglected kernel is
 below ``exp(-21)`` of its peak, so the result equals the full evaluation.
+
+Adding the windows into the bins is a scatter-add with heavy contention (an RDF puts 10^5 pairs x 13 window bins
+into a few hundred bins per frame), which XLA:GPU serialises: 6.6 s for 500 frames of the 500-bead polystyrene
+melt on an RTX 3090. On GPU the histogram is therefore a matrix product of the one-hot centre bins with the window
+weights, followed by static shifts per window offset (``DIFFCG_DENSE_HIST=1/0`` forces either path).
 """
 
 from __future__ import annotations
 
 import dataclasses
 import math
+import os
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
 __all__ = ["Grid", "gaussian_histogram"]
+
+DENSE_HIST_MAX = 1 << 26  # elements of the one-hot matrix [samples, rows x bins] (256 MB in float32)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -74,7 +83,42 @@ def gaussian_histogram(values, grid: Grid, *, rows=None, n_rows: int = 1, weight
     if weights is not None:
         k = k * jnp.asarray(weights)[:, None]
     r = jnp.zeros(x.shape, jnp.int32) if rows is None else jnp.asarray(rows, jnp.int32)
+    if _use_dense(x.shape[0], n_rows, grid.nbins + (0 if grid.periodic else 2 * hw)):
+        return _windows_by_matmul(centre, jnp.where(valid, k, 0.0), r, grid, n_rows, hw)
     valid = valid & (r[:, None] >= 0)
     flat = jnp.where(valid, r[:, None] * grid.nbins + jnp.clip(idx, 0, grid.nbins - 1), 0)
     out = jnp.zeros(n_rows * grid.nbins, k.dtype).at[flat.ravel()].add(jnp.where(valid, k, 0.0).ravel())
     return out.reshape(n_rows, grid.nbins)
+
+
+def _use_dense(n_samples: int, n_rows: int, n_cols: int) -> bool:
+    flag = os.environ.get("DIFFCG_DENSE_HIST")
+    small = n_samples * n_rows * n_cols <= DENSE_HIST_MAX
+    if flag is not None:
+        return flag == "1" and small
+    return small and jax.default_backend() == "gpu"
+
+
+def _windows_by_matmul(centre, k, r, grid: Grid, n_rows: int, hw: int):
+    """Sum the window values ``k [M, W]`` of samples centred in bin ``centre [M]`` (row ``r``) without a scatter.
+
+    ``H[row, c, w]``, the sum of ``k[:, w]`` over the samples centred in bin ``c``, is a matrix product with the
+    one-hot of ``(row, c)``; bin ``c + w - hw`` then receives ``H[:, c, w]``. Off a periodic grid, ``c`` is
+    shifted by ``hw`` so that samples centred up to ``hw`` bins outside the grid still reach its edge bins."""
+    nb, W = grid.nbins, 2 * hw + 1
+    if grid.periodic:
+        c, ncol = jnp.mod(centre, nb), nb
+        ok = r >= 0
+    else:
+        c, ncol = centre + hw, nb + 2 * hw
+        ok = (r >= 0) & (c >= 0) & (c < ncol)
+    col = jnp.where(ok, r * ncol + jnp.clip(c, 0, ncol - 1), -1)
+    onehot = (col[:, None] == jnp.arange(n_rows * ncol, dtype=col.dtype)).astype(k.dtype)
+    H = jnp.einsum("mc,mw->cw", onehot, k, precision=jax.lax.Precision.HIGHEST).reshape(n_rows, ncol, W)
+    out = jnp.zeros((n_rows, nb), k.dtype)
+    for w in range(W):
+        if grid.periodic:
+            out = out + jnp.roll(H[:, :, w], w - hw, axis=1)
+        else:  # H[:, c_ext, w] goes to bin c_ext + w - 2 hw
+            out = out + H[:, 2 * hw - w:2 * hw - w + nb, w]
+    return out

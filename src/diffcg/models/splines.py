@@ -15,10 +15,11 @@ from typing import Literal
 import jax.numpy as jnp
 import numpy as np
 
+from .gather import take as _take
+
 __all__ = ["CubicSpline"]
 
 Boundary = Literal["not-a-knot", "natural", "periodic"]
-
 
 def _second_derivative_matrix(x: np.ndarray, bc: Boundary, period: float | None) -> np.ndarray:
     """``C`` with ``M = C @ y`` (float64)."""
@@ -108,7 +109,9 @@ class CubicSpline:
         h = xk[i + 1] - xk[i]
         a = (xk[i + 1] - x) / h
         b = (x - xk[i]) / h
-        y0, y1, m0, m1 = Y[rows, i], Y[rows, i + 1], M[rows, i], M[rows, i + 1]
+        K = Y.shape[1]
+        Yf, Mf, base = Y.reshape(-1), M.reshape(-1), rows * K
+        y0, y1, m0, m1 = _take(Yf, base + i), _take(Yf, base + i + 1), _take(Mf, base + i), _take(Mf, base + i + 1)
         if derivative:
             inside = (y1 - y0) / h + h * (-(3.0 * a**2 - 1.0) * m0 + (3.0 * b**2 - 1.0) * m1) / 6.0
         else:
@@ -117,12 +120,14 @@ class CubicSpline:
             return inside
         x0, x1 = float(self._x[0]), float(self._x[-1])  # Python floats keep float32 inputs float32
         h0, h1 = float(self._x[1]) - x0, x1 - float(self._x[-2])
-        s0 = (Y[rows, 1] - Y[rows, 0]) / h0 - h0 * (2.0 * M[rows, 0] + M[rows, 1]) / 6.0
-        s1 = (Y[rows, -1] - Y[rows, -2]) / h1 + h1 * (M[rows, -2] + 2.0 * M[rows, -1]) / 6.0
+        # end slopes per row ([P], small), then one gather per bead pair
+        S0 = (Y[:, 1] - Y[:, 0]) / h0 - h0 * (2.0 * M[:, 0] + M[:, 1]) / 6.0
+        S1 = (Y[:, -1] - Y[:, -2]) / h1 + h1 * (M[:, -2] + 2.0 * M[:, -1]) / 6.0
+        s0, s1 = _take(S0, rows), _take(S1, rows)
         if derivative:
             return jnp.where(x < x0, s0, jnp.where(x > x1, s1, inside))
-        out = jnp.where(x < x0, Y[rows, 0] + s0 * (x - x0), inside)
-        return jnp.where(x > x1, Y[rows, -1] + s1 * (x - x1), out)
+        out = jnp.where(x < x0, _take(Y[:, 0], rows) + s0 * (x - x0), inside)
+        return jnp.where(x > x1, _take(Y[:, -1], rows) + s1 * (x - x1), out)
 
     # ------------------------------------------------------------ evaluation
     def __call__(self, y, x):

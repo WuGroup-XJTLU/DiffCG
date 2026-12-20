@@ -15,6 +15,7 @@ from m3md.bonded import angle_potential, bond_potential
 from m3md.potential import pair_potential
 
 from ..topology import Topology, pair_name
+from .gather import take
 from .tables import _BondedTable, check_type_names, smooth_switch
 
 __all__ = ["AnglePrior", "BondPrior", "PairPrior"]
@@ -107,7 +108,7 @@ class PairPrior:
         return {name: {k: jnp.asarray(v) for k, v in vals.items()} for name, vals in self.values.items()}
 
     def _energy(self, P, row, r):
-        p = {k: v[jnp.maximum(row, 0)] for k, v in P.items()}
+        p = {k: take(v, jnp.maximum(row, 0)) for k, v in P.items()}
         if self.form == "lj":
             e = _lj(r, p) * smooth_switch(r, self.r_on, self.r_cut)
         elif self.form == "rn":
@@ -181,7 +182,7 @@ class _BondedPrior(_BondedTable):
 
     def energy(self, params, x, rows):
         P = self._stack(params)
-        return self._kernel(x, {k: v[rows] for k, v in P.items()})
+        return self._kernel(x, {k: take(v, rows) for k, v in P.items()})
 
     def potential(self, topology: Topology):
         idx, rows = self.terms(topology)
@@ -189,7 +190,7 @@ class _BondedPrior(_BondedTable):
             raise ValueError(f"the topology has no {self.kind}s of types {self.names}")
 
         def resolve(params, types):
-            return {k: v[types] for k, v in self._stack(params).items()}
+            return {k: take(v, types) for k, v in self._stack(params).items()}
 
         return type(self)._factory(idx, self._potential_kernel, resolve, types=rows)
 

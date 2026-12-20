@@ -223,3 +223,22 @@ def test_batch_and_type_selection():
             np.testing.assert_allclose(batch[f], obs(frames[f], boxes[f]), rtol=1e-12)
     with pytest.raises(ValueError, match="not in the topology"):
         BondDistribution(top, r_max=1.0, nbins=10, types=["missing"])
+
+
+def test_matmul_histogram_equals_scatter(monkeypatch):
+    """The GPU path (one-hot matrix product) equals the scatter-add path, at the grid edges and with rows."""
+    rng = np.random.default_rng(3)
+    x = rng.uniform(-0.3, 2.3, size=4000)  # samples outside the grid on both sides
+    rows = rng.integers(-1, 3, size=4000)  # row -1 is dropped
+    w = rng.uniform(0.5, 2.0, size=4000)
+    cases = [(Grid(0.0, 2.0, 50), {"rows": rows, "n_rows": 3, "weights": w}),
+             (Grid(0.0, 2.0, 50), {"sigma": 0.1}),
+             (Grid(-np.pi, np.pi, 36, periodic=True), {"rows": rows, "n_rows": 3}),
+             (Grid(-np.pi, np.pi, 7, periodic=True), {"sigma": 1.0})]  # window limited to the grid
+    for grid, kw in cases:
+        out = {}
+        for flag in ("0", "1"):
+            monkeypatch.setenv("DIFFCG_DENSE_HIST", flag)
+            out[flag] = np.asarray(gaussian_histogram(jnp.asarray(x), grid, **kw))
+        assert out["0"].sum() > 0
+        np.testing.assert_allclose(out["1"], out["0"], rtol=1e-12, atol=1e-12)

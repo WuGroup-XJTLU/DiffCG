@@ -118,6 +118,7 @@ class Trainer:
         }
 
     def _loss(self, params, data, weights):
+        params = self.model.stop_untrained(params)
         states = {}
         for n, d in data.items():
             sp = self.statepoints[n]
