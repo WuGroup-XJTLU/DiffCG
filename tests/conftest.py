@@ -2,6 +2,9 @@
 
 import os
 
+# JAX must not preallocate the GPU when fastMD shares it (tests marked ``fastmd``); harmless elsewhere.
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+
 import jax
 
 if os.environ.get("DIFFCG_TEST_X64", "1") != "0":
