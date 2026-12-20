@@ -23,6 +23,9 @@ decision changes.
 - No dependency on JAX-MD or chemtrain. m3md is the only MD engine dependency; fastMD and MDAnalysis are optional.
 - Code ported from DiffCG v0.1, DiffCG-water or GradCG keeps a one-line note naming its source file, so results
   can be traced back.
+- Do not copy code from chemtrain, DiffTRe, JAX-MD, v0.1 `diffcg/_core/interpolate.py` or GradCG `custom_*.py`
+  (Apache-2.0, TU Munich / Google). Implement from the paper and cite it. If copying is unavoidable, keep the
+  Apache header, state the changes and add `LICENSES/Apache-2.0.txt` (design section 2).
 - Every numerical feature gets a CPU test: finite-difference gradients, analytic cases or known-answer recovery.
   GPU-only and published-result checks use the `gpu`, `fastmd` and `regression` markers.
 - Regression comparisons are statistical (float32 GPU sums are not bitwise reproducible).

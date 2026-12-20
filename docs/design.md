@@ -36,6 +36,7 @@ electrostatics in CG models, ascg-agent's IBI pipeline (it stays independent on 
 | 2026-12-20 | ascg-agent stays independent | No shared code required; reference formats should stay convertible |
 | 2026-12-20 | fastMD is the production engine for CG runs | It has no NN potentials, so NN models run in m3md only |
 | 2026-12-20 | First targets: 1-bead liquids (incl. mixtures) and bonded polymers | Data model is multi-type + bonded from the start |
+| 2026-12-20 | No third-party code in v2; methods are cited, not copied | Checked 2026-12-20: no `src/` line of v2 occurs in chemtrain, DiffTRe, JAX-MD (all Apache-2.0) or GradCG. Copying Apache-2.0 code later (incl. v0.1 `_core/interpolate.py`, a modified chemtrain `custom_interpolate.py`, and GradCG `custom_*.py`) needs its header kept, a note of the changes and `LICENSES/Apache-2.0.txt`; the Steffen option is to be written from Steffen (1990) instead. DiffTTC and the DiffCG-water/GradCG code are the group's own (no licence file): relicensing under MIT needs the authors' agreement |
 | default | Python ≥ 3.11, JAX ≥ 0.10, MIT licence, GROMACS units | See §15 |
 | default | Tabulated terms use a cubic spline that is linear in its knot values | FM becomes a linear solve; Steffen interpolation kept as an option (v0.1/JCTC 2024 compatibility) |
 
