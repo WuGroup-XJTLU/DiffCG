@@ -6,7 +6,9 @@ from DiffCG's own JAX energy, with forces from automatic differentiation, so the
 interpolation error (second order in the grid step).
 
 Exclusions: without OPLS dihedrals or Ewald, fastMD excludes exactly the bonded (1-2) pairs of the data file. The
-model's 1-3 (and 1-4) exclusions are therefore written as extra bonds of a zero-force type (``bond_harmonic t 0 0``).
+model's 1-3 (and 1-4) exclusions are therefore written as extra bonds of a zero-force type: a table of zeros, or
+``bond_harmonic t 0 0`` when there are no bond tables (fastMD allows one bond style per run and needs parameters for
+every bond type). Type pairs without a table get ``lj a b 0 0`` (fastMD needs an interaction for every pair).
 A model that keeps bonded pairs in the pair potential (``exclude_bonds=0`` with bonds) cannot be exported.
 Bonded terms whose type no model term covers contribute nothing in DiffCG: angles and dihedrals of such types are
 left out of the data file, bonds of such types get the zero-force type (they still carry the 1-2 exclusion).
@@ -32,6 +34,7 @@ __all__ = ["MAX_TYPES", "FastMDExport", "FastMDTables", "TableGrid", "export_fas
 
 MAX_TYPES = 16  # fastMD's limit on bead types
 _EXCLUDE_TYPE = "_diffcg_exclusion"
+_ZERO_TABLE_RANGE = (0.01, 1.0)  # nm; fastMD clamps r into the table range, so any range gives zero force
 
 
 @dataclasses.dataclass(frozen=True)
@@ -280,8 +283,12 @@ def export_fastmd(
     d = Path(directory).resolve()
     d.mkdir(parents=True, exist_ok=True)
     tables = tabulate(model, params, topology, grid)
-    paths = write_tables(tables, topology, d)
     top, zero = fastmd_topology(model, topology, tables)
+    written = tables
+    if zero is not None and tables.bonds:  # one bond style: the zero-force type becomes a table of zeros
+        x = np.array([_ZERO_TABLE_RANGE[0], _ZERO_TABLE_RANGE[1]])
+        written = dataclasses.replace(tables, bonds={**tables.bonds, zero: (x, np.zeros(2), np.zeros(2))})
+    paths = write_tables(written, top, d)
     data_path = d / "system.data"
     write_lammps_data(data_path, top, positions, box, velocities=velocities, units="nm", title="DiffCG -> fastMD")
     rc = tables.r_cut if tables.r_cut is not None else 0.1  # no pair terms: fastMD's (zero) LJ needs some cutoff
@@ -304,7 +311,11 @@ def export_fastmd(
             lines.append(f"angle_table {key} {path} {keyword} degrees")
         else:
             lines.append(f"dihedral_table {key} {path} {keyword} degrees")
-    if zero is not None:
+    for a in range(top.n_types):  # fastMD needs an interaction for every type pair: zero LJ where no table
+        for b in range(a, top.n_types):
+            if (a, b) not in tables.pairs:
+                lines.append(f"lj {a} {b} 0 0")
+    if zero is not None and not tables.bonds:
         lines.append(f"bond_harmonic {zero} 0 0")
     lines += list(extra_config)
     text = "\n".join(lines) + "\n"

@@ -69,7 +69,8 @@ def test_bonded_tables_exclusions_and_dihedral_convention(tmp_path):
     written = ref.data.topology
     assert len(written.bonds) == len(top.bonds) + n_13
     assert written.bond_types.max() == 2 and np.sum(written.bond_types == 2) == n_13
-    assert "bond_harmonic 2 0 0" in exp.config_text
+    assert "bond_harmonic" not in exp.config_text  # fastMD allows one bond style: the zero type is a table
+    assert "BOND_2 force" in exp.config_text and np.all(np.array(ref.bond[2][1:]) == 0)
     np.testing.assert_array_equal(written.angles, top.angles)
     np.testing.assert_array_equal(written.dihedrals, top.dihedrals)
     np.testing.assert_allclose(written.masses, top.masses)
@@ -103,9 +104,24 @@ def test_uncovered_terms_fene_and_errors(tmp_path):
     end = np.r_[top.bond_types == 1, np.ones(len(written.bonds) - len(top.bonds), bool)]
     np.testing.assert_array_equal(written.bond_types[end], 2)  # uncovered bonds and 1-3 exclusions: zero force
     np.testing.assert_array_equal(written.bond_types[~end], 0)
-    assert "bond_harmonic 2 0 0" in exp.config_text
+    assert "BOND_2 force" in exp.config_text and "bond_harmonic" not in exp.config_text
     r = exp.tables.bonds[0][0]
     assert r[-1] < 0.7 and r[-1] > 0.69  # the FENE table stops just inside r0
+    np.testing.assert_allclose(e_ref, e_jax, rtol=2e-4)
+
+    # no bonded terms at all: every bond (and exclusion) gets the zero type as bond_harmonic, no bond table
+    pairs_only = Model({"core": PairPrior(top.type_names, form="rn", r_cut=0.9, sigma=0.3, epsilon=0.5)},
+                       exclude_bonds=2)
+    exp, ref, e_jax, e_ref, *_ = errors(tmp_path / "c", pairs_only, pairs_only.init_params(), top, frames, boxes)
+    assert "bond_harmonic 2 0 0" in exp.config_text and "bond_table" not in exp.config_text
+    assert set(ref.data.topology.bond_types.tolist()) == {2}
+    np.testing.assert_allclose(e_ref, e_jax, rtol=2e-4)
+
+    # no pair terms: every type pair gets a zero LJ entry, no exclusion bonds
+    bonded = Model({k: v for k, v in chain_model(top).terms.items() if k not in ("pair", "core")})
+    exp, ref, e_jax, e_ref, *_ = errors(tmp_path / "d", bonded, chain_params(bonded), top, frames, boxes)
+    assert all(f"lj {a} {b} 0 0" in exp.config_text for a, b in ((0, 0), (0, 1), (1, 1)))
+    assert "\ntable " not in exp.config_text and len(ref.data.topology.bonds) == len(top.bonds)
     np.testing.assert_allclose(e_ref, e_jax, rtol=2e-4)
 
     with pytest.raises(ValueError, match="exclude_bonds"):

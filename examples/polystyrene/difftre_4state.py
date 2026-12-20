@@ -18,6 +18,8 @@ inversion start of ``scripts/create_pretrained_params.py`` (JCTC 20, 2605 (2024)
 - Start: direct Boltzmann inversion of the T = 600 K targets minus the priors, as v0.1 ``pretrained_params.npy``
   (no Jacobian, valid region between the 1e-4 and 1 - 1e-4 quantiles, constant outside it).
 
+With ``--engine fastmd`` the sampling runs in fastMD (tables exported at every resample, ``run-dir/fastmd``).
+
 Usage::
 
     python examples/polystyrene/difftre_4state.py train --run-dir runs/ps4 --updates 300
@@ -183,10 +185,20 @@ def sampling_settings(args):
 
 
 # ----------------------------------------------------------------------------- commands
+def make_sampler(model, args, label="sampling"):
+    """m3md (default) or fastMD (``--engine fastmd``; needs the fastmd module and a CUDA GPU)."""
+    if args.engine == "fastmd":
+        from diffcg.sampling import FastMDSampler
+
+        return FastMDSampler(model, workdir=Path(args.run_dir) / "fastmd" / label)
+    from diffcg.sampling import M3MDSampler
+
+    return M3MDSampler(model)
+
+
 def train(args):
     from diffcg.models.model import save_model
     from diffcg.objectives.weighting import CoVWeights, FixedWeights
-    from diffcg.sampling.m3md_backend import M3MDSampler
     from diffcg.train.trainer import Trainer
     from diffcg.units import kT
 
@@ -199,7 +211,7 @@ def train(args):
     params = boltzmann_init(model, init_ref, kT(args.init_temperature))
     save_model(run / "init", model, params)
     trainer = Trainer(model, sps, build_objectives(sps, refs, pressure=not args.no_pressure),
-                      M3MDSampler(model), optimizer(args.lr, args.decay_steps, args.decay_rate),
+                      make_sampler(model, args), optimizer(args.lr, args.decay_steps, args.decay_rate),
                       ess_fraction=args.ess, run_dir=run, checkpoint_every=args.checkpoint_every, seed=args.seed,
                       weighting=CoVWeights() if args.weighting == "cov" else FixedWeights())
     opt_state = None
@@ -240,7 +252,6 @@ def evaluate(args):
     from diffcg import units
     from diffcg.evaluate import FrameEvaluator, pressure
     from diffcg.models.model import load_model
-    from diffcg.sampling.m3md_backend import M3MDSampler
 
     run = Path(args.run_dir)
     temps = tuple(args.temperatures)
@@ -248,7 +259,7 @@ def evaluate(args):
     models = {label: load_model(run / label) for label in args.models}
     metrics, arrays = {}, {}
     for label, (model, params) in models.items():
-        sampler = M3MDSampler(model)
+        sampler = make_sampler(model, args, f"evaluate_{label}")
         for i, sp in enumerate(sps):
             ref = load_reference(int(sp.temperature), Path(args.data))
             t0 = time.perf_counter()
@@ -294,6 +305,8 @@ def main(argv=None):
     p.add_argument("--resume", action="store_true")
     p.add_argument("--max-minutes", type=float, default=None, help="train: stop at a checkpoint before this budget")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--engine", choices=["m3md", "fastmd"], default="m3md",
+                   help="MD engine for sampling (fastmd: tabulated export, CUDA GPU)")
     p.add_argument("--models", nargs="+", default=["final", "init"], help="evaluate: model directories in run-dir")
     p.add_argument("--x64", action="store_true", help="double precision (slow on consumer GPUs)")
     args = p.parse_args(argv)

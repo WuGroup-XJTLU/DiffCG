@@ -237,15 +237,21 @@ the pV term is the same for every θ.
 **fastMD.**
 - Primary path: the resident `fastmd.Simulation` (pybind11). The fallback is the CLI binary with files (port of
   v0.1's `FastMDSampler`).
-- The model is exported to fastMD tables and a config. Each sampling call equilibrates, then collects frames
-  (positions, cell, kinetic energy, pressure tensor) every `stride` steps.
+- The model is exported to fastMD tables and a config (`diffcg.export.fastmd`). Each sampling call equilibrates,
+  then collects frames (positions, kinetic and potential energy) every `stride` steps.
+- Tables are sampled from DiffCG's JAX energy (forces by autodiff) on uniform grids: pairs on
+  [0.05 nm, r_cut] in 5e-4 nm steps, bonds in 5e-4 nm steps, angles and dihedrals in 0.1° steps. fastMD
+  interpolates linearly, so the engines differ by second-order interpolation error.
+- fastMD excludes only bonded (1-2) pairs. 1-3/1-4 exclusions are written as extra bonds of a zero-force type
+  (a table of zeros; fastMD allows one bond style per run). Type pairs without a table get `lj a b 0 0`.
 - `U_η` is always recomputed in JAX.
-- Applies to tabulated models only (≤ 16 bead types).
+- Applies to tabulated models and priors (≤ 16 bead types), NVT Langevin only for now.
 - Running JAX and fastMD in one process on one GPU requires turning off JAX's memory preallocation
-  (`XLA_PYTHON_CLIENT_PREALLOCATE=false` or a memory fraction); the backend sets this and checks it.
+  (`XLA_PYTHON_CLIENT_PREALLOCATE=false` or a memory fraction) before JAX starts; the backend checks it.
 
 **Engine consistency contract.** For a given model and identical configurations, JAX and fastMD energies, forces
-and virials must agree within tolerances set by the table resolution. `diffcg check-engines` tests this. Each
+and virials must agree within tolerances set by the table resolution. `diffcg.engines.check_engines` tests this
+(the `diffcg check-engines` CLI comes with the CLI in Phase 4). Each
 fastMD resample also logs the spread of `U_fastMD − U_JAX` per frame in kT. A large spread means the sampled
 ensemble is not the one being reweighted, so the run warns and then stops.
 

@@ -57,6 +57,7 @@ def lerp(table, q):
 class FastMDReference:
     def __init__(self, config_text: str):
         self.pair, self.bond, self.angle, self.dihedral, self.zero_bonds = {}, {}, {}, {}, set()
+        self.zero_pairs = set()
         for line in config_text.splitlines():
             w = shlex.split(line.split("#")[0])
             if not w:
@@ -71,10 +72,21 @@ class FastMDReference:
             elif w[0] in ("bond_table", "angle_table", "dihedral_table"):
                 kind = w[0].split("_")[0]
                 getattr(self, kind)[int(w[1])] = parse_table(w[2], w[3], kind)
+            elif w[0] == "lj":
+                assert float(w[3]) == 0.0, "only zero LJ entries are mirrored"
+                self.zero_pairs |= {(int(w[1]), int(w[2])), (int(w[2]), int(w[1]))}
             elif w[0] == "bond_harmonic":
                 assert float(w[2]) == 0.0
                 self.zero_bonds.add(int(w[1]))
+        # fastMD's config checks: one bond style, and parameters for every bond type of the data file
+        assert not (self.bond and self.zero_bonds), "fastMD allows one bond style (bond_table or bond_harmonic)"
         top = self.data.topology
+        nt = len(top.type_names)
+        pairs = set(self.pair) | self.zero_pairs
+        assert not set(self.pair) & self.zero_pairs, "fastMD rejects lj and table for the same pair"
+        assert all((a, b) in pairs for a in range(nt) for b in range(nt)), "fastMD needs every type pair"
+        covered = set(self.bond) | self.zero_bonds
+        assert set(np.asarray(top.bond_types).tolist()) <= covered, "fastMD needs parameters for every bond type"
         self.bonded = {tuple(sorted(p)) for p in np.asarray(top.bonds).tolist()}
 
     def energy_forces(self, pos, box):
