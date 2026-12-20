@@ -1,6 +1,6 @@
 # DiffCG 2.0
 
-Rewrite of DiffCG on branch `v2`. Read `docs/design.md` first: it holds the scope, the decisions (section 2), the
+Rewrite of DiffCG, on `main` (branch `v2` was merged 2026-12-20; v0.1 is the `v0.1.0` tag). Read `docs/design.md` first: it holds the scope, the decisions (section 2), the
 module layout, the roadmap with its phase gates, and the work needed in m3md. Update its decision table when a
 decision changes.
 
@@ -32,6 +32,6 @@ decision changes.
 
 ## Reference code
 
-- DiffCG v0.1: `git show v0.1.0:<path>` (also the `main` branch).
+- DiffCG v0.1: `git show v0.1.0:<path>`.
 - DiffCG-water (multistate DiffTRe, DiffTTC, DPA4C): https://github.com/Chenghao-Wu/DiffCG-water
 - m3md: https://github.com/Chenghao-Wu/m3md (DiffCG needs >= 0.1.4), fastMD: https://github.com/Chenghao-Wu/fastMD

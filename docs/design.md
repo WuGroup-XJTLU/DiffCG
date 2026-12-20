@@ -1,6 +1,6 @@
 # DiffCG 2.0 design
 
-Status: draft for review, 2026-12-20. Branch `v2` of `WuGroup-XJTLU/DiffCG`.
+Status: draft for review, 2026-12-20. Branch `main` of `WuGroup-XJTLU/DiffCG` (branch `v2` merged 2026-12-20).
 
 DiffCG 2.0 is a rewrite. It brings the group's differentiable and systematic coarse-graining (CG) methods into one
 library built on one MD engine (m3md) and one set of building blocks, with fastMD as the production engine for
@@ -34,6 +34,9 @@ electrostatics in CG models, ascg-agent's IBI pipeline (it stays independent on 
 | 2026-12-20 | m3md is a separate package; DiffCG depends on it (≥ 0.1.4) | `Chenghao-Wu/m3md` (Apache-2.0). The user will make it public; until then DiffCG's CI cannot install it |
 | 2026-12-20 | FM, REM, IBI are required for v2.0 | IMC deferred |
 | 2026-12-20 | ascg-agent stays independent | No shared code required; reference formats should stay convertible |
+| 2026-12-20 | v2 replaces v0.1 on `main` | Fast-forward of `v2`; v0.1 stays reachable as the tag `v0.1.0` |
+| 2026-12-20 | The IBI comparison with ascg-agent is not a v2.0 gate | Deferred by the user |
+| 2026-12-20 | No v0.1 rerun for the polystyrene gate | The user compares with the JCTC 2024 numbers |
 | 2026-12-20 | fastMD is the production engine for CG runs | It has no NN potentials, so NN models run in m3md only |
 | 2026-12-20 | First targets: 1-bead liquids (incl. mixtures) and bonded polymers | Data model is multi-type + bonded from the start |
 | 2026-12-20 | No third-party code in v2; methods are cited, not copied | Checked 2026-12-20: no `src/` line of v2 occurs in chemtrain, DiffTRe, JAX-MD (all Apache-2.0) or GradCG. Copying Apache-2.0 code later (incl. v0.1 `_core/interpolate.py`, a modified chemtrain `custom_interpolate.py`, and GradCG `custom_*.py`) needs its header kept, a note of the changes and `LICENSES/Apache-2.0.txt`; the Steffen option is to be written from Steffen (1990) instead. DiffTTC and the DiffCG-water/GradCG code are the group's own (no licence file): relicensing under MIT needs the authors' agreement |
@@ -328,7 +331,7 @@ CLI: `diffcg run cfg.yaml`, `diffcg resume run/`, `diffcg export run/ --to fastm
 | Unit | CI (CPU, x64), every push | Gradients vs finite differences; virial vs dU/dε; reweighting at θ = η gives uniform weights and ESS = F; FEP/BAR on harmonic oscillators with known ΔF; spline linearity and basis; observables vs NumPy; topology and unit conversion; checkpoint round trip |
 | Known-answer | CI (small) and workstation | Data generated from a known model, then recovered: binary LJ mixture (pair terms) and bead-spring chain (bond/angle tables) with FM, REM, IBI and DiffTRe |
 | Engine | GPU workstation | m3md vs fastMD energies, forces, virials on identical configurations; sampled distributions agree |
-| Regression | Cluster, before releases | Polystyrene 4-state (JCTC 2024 quality); water STR → STR+FE (T_m 208 → 270 ± 1 K, densities within 0.5 %); IBI vs ascg-agent on one liquid mixture and one polymer |
+| Regression | Cluster, before releases | Polystyrene 4-state (JCTC 2024 quality); water STR → STR+FE (T_m 208 → 270 ± 1 K, densities within 0.5 %) |
 
 pytest markers: `slow`, `gpu`, `fastmd`, `regression`. CI runs `not (gpu or fastmd or regression)` on Python 3.11
 and 3.12.
@@ -357,18 +360,19 @@ and 3.12.
 |---|---|---|
 | 0 Foundations | v2 skeleton, fixtures, CI, CLAUDE.md; m3md items 1 and 5-prep; local CPU env and a GPU env | m3md tests pass on CPU and a 4090; `pip install` works without nvcc; CI green |
 | 1 Core + DiffTRe | Topology, StatePoint, Reference; tables + priors + model spec; m3md items 2–3; observables; frame evaluator; estimators; Trainer + checkpoints; m3md sampler; multistate DiffTRe; weighting schemes | DiffTRe recovers a binary LJ mixture from its RDFs and pressure; polystyrene 4-state reaches JCTC 2024 quality |
-| 2 Systematic + fastMD | Mapping and AA readers; FM, REM, IBI; fastMD sampler, export, `check-engines` | Known-answer recovery for FM, REM, IBI (mixture and chain); m3md/fastMD consistency; IBI agrees with ascg-agent on two benchmark systems |
+| 2 Systematic + fastMD | Mapping and AA readers; FM, REM, IBI; fastMD sampler, export, `check-engines` | Known-answer recovery for FM, REM, IBI (mixture and chain); m3md/fastMD consistency |
 | 3 NN + phase equilibria | DPA4C port; FEP/BAR/offsets/bridging; thermo; DiffTTC; m3md NPT; NPT and coexistence validation | Water STR → STR+FE regression (T_m 270 ± 1 K); DiffTTC runs with a tabulated polymer model (diffcg-PE pilot) |
 | 4 Release | CLI and config polish; docs site; tutorials (LJ mixture, 1-bead mixture, polymer melt, water DiffTTC); CHANGELOG, CITATION.cff | A group member builds a model for a new system without help → v2.0.0 (internal) |
 
 Status on 2026-12-20:
 - Phase 0: gate passed on a Xipu RTX 3090 (m3md 136 and DiffCG 123 tests with CUDA JAX). CI is green except for
   the m3md install, which waits for m3md to become public.
-- Phase 1: all items in place. The LJ mixture gate passes (single and multistate). The polystyrene gate runs with
-  `examples/polystyrene/difftre_4state.py`.
+- Phase 1: all items in place. The LJ mixture gate passes (single and multistate). Polystyrene 4-state
+  (`examples/polystyrene/difftre_4state.py`, 300 updates, CoV weighting as v0.1): pressure +1600…+2600 →
+  −88…+39 bar; RDF rel. L2 0.03–0.06 (unchanged); bonded distributions slightly worse than the Boltzmann-inversion
+  start (T300 bond/angle/dihedral rel. L2 0.48/0.50/0.56). Fixed weights give the same picture.
 - Phase 2: mapping, LAMMPS dumps, FM (linear solve and SGD), REM (objective) and IBI are in place, with
-  known-answer tests on mixtures and chains. Still open: fastMD sampler/export/`check-engines`, and the
-  comparison with ascg-agent.
+  known-answer tests on mixtures and chains. Still open: fastMD sampler/export/`check-engines`.
 
 Downstream users that test the design early: diffcg-PE (crystallizable CG polyethylene: tables + DiffTTC + fastMD),
 diffcg-ra, diffcgmap.

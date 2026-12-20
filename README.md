@@ -2,7 +2,7 @@
 
 Differentiable and systematic coarse-graining of molecular systems with JAX.
 
-> **Status:** version 2 is a rewrite in progress on the `v2` branch and is not ready for use. The design is in
+> **Status:** version 2 is a rewrite in progress and is not ready for use. The design is in
 > [`docs/design.md`](docs/design.md). Version 0.1 (JAX-MD based) is the `v0.1.0` tag.
 
 DiffCG 2.0 fits coarse-grained (CG) models of 1-bead liquids, their mixtures and bonded polymers with:
