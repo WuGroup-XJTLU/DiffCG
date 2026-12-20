@@ -359,6 +359,13 @@ and 3.12.
    energies) was a scatter-add, which XLA:GPU serialises on one address: 537 ms for 96k edge energies into one
    system on an RTX 3090 (JAX 0.10.2), so a 500-bead polystyrene step took 170–380 ms. Up to 32 segments it is
    now a masked reduction. Still open: the force scatter `at[i].add` with sorted senders costs ~2 ms there.
+   The same pattern was in DiffCG itself (fixed 2026-12-20): per-pair lookups of spline knots and prior
+   parameters differentiate to scatter-adds into a few entries (DiffTRe gradient 225 ms per PS frame against
+   0.35 ms forward), and the observable histograms scatter-added 10^5 pairs into a few hundred bins (6.6 s per
+   500-frame RDF). Non-trainable terms are now under `stop_gradient` (`Model.stop_untrained`), table lookups use
+   `models.gather.take` (dense one-hot backward on GPU) and histograms a one-hot matrix product on GPU: the
+   gradient is 0.69 ms per frame. Rule for new code: no `x.at[idx].add` or gather-gradient from many items into
+   few entries on a GPU path.
 
 ## 18. Roadmap and gates
 
@@ -378,7 +385,11 @@ Status on 2026-12-20:
   −88…+39 bar; RDF rel. L2 0.03–0.06 (unchanged); bonded distributions slightly worse than the Boltzmann-inversion
   start (T300 bond/angle/dihedral rel. L2 0.48/0.50/0.56). Fixed weights give the same picture.
 - Phase 2: mapping, LAMMPS dumps, FM (linear solve and SGD), REM (objective) and IBI are in place, with
-  known-answer tests on mixtures and chains. Still open: fastMD sampler/export/`check-engines`.
+  known-answer tests on mixtures and chains. fastMD export, `FastMDSampler` and `check_engines` are in place
+  (fastMD 0.2.0, Xipu RTX 3090). `check_engines`: energy spread ≤ 0.005 kT, forces and virials within 3e-4
+  relative (mixture, chains with 1-3/1-4 exclusions, PS). PS T600 sampled by both engines (200 frames): ⟨U⟩/N
+  within 0.013 kT per bead, RDF rel. L2 0.006, bonded distributions within their noise. fastMD runs the
+  500-bead PS melt at 0.053 ms/step (m3md 4.1 ms/step).
 
 Downstream users that test the design early: diffcg-PE (crystallizable CG polyethylene: tables + DiffTTC + fastMD),
 diffcg-ra, diffcgmap.

@@ -29,6 +29,9 @@ decision changes.
 - Every numerical feature gets a CPU test: finite-difference gradients, analytic cases or known-answer recovery.
   GPU-only and published-result checks use the `gpu`, `fastmd` and `regression` markers.
 - Regression comparisons are statistical (float32 GPU sums are not bitwise reproducible).
+- GPU paths must not scatter-add many items into few entries (XLA:GPU serialises it): per-pair lookups of
+  parameters go through `diffcg.models.gather.take`, histograms through `gaussian_histogram`; frozen terms are
+  wrapped with `Model.stop_untrained` before differentiating (design section 17, item 6).
 
 ## Reference code
 
